@@ -1,0 +1,122 @@
+[
+  {
+    "id": "python-strong",
+    "resume": "本科，使用Python、SQL、Pandas做过ETL，维护接口和测试。",
+    "jd": "数据智能实习，Python、SQL、数据处理与API开发。",
+    "score_range": [
+      70,
+      100
+    ],
+    "replay_response": "{\"score\": 86, \"reason\": \"预置合成回放，不是实际模型输出\"}"
+  },
+  {
+    "id": "agent-strong",
+    "resume": "做过Function Calling智能体、参数校验和失败测试，有Python基础。",
+    "jd": "Agent开发，要求工具调用、工作流和结果验证。",
+    "score_range": [
+      70,
+      100
+    ],
+    "replay_response": "{\"score\": 85, \"reason\": \"预置合成回放，不是实际模型输出\"}"
+  },
+  {
+    "id": "frontend-mismatch",
+    "resume": "熟悉HTML、CSS、Vue，完成过展示网站，没有模型训练经历。",
+    "jd": "算法训练实习，要求PyTorch训练与调参。",
+    "score_range": [
+      0,
+      45
+    ],
+    "replay_response": "{\"score\": 30, \"reason\": \"预置合成回放，不是实际模型输出\"}"
+  },
+  {
+    "id": "sql-gap",
+    "resume": "使用Python分析CSV，未使用SQL。",
+    "jd": "要求熟悉SQL关联、聚合和窗口函数。",
+    "score_range": [
+      20,
+      65
+    ],
+    "replay_response": "{\"score\": 48, \"reason\": \"预置合成回放，不是实际模型输出\"}"
+  },
+  {
+    "id": "seniority-gap",
+    "resume": "本科在读，有课程项目，无全职工作经历。",
+    "jd": "要求五年后端开发经验并带团队。",
+    "score_range": [
+      0,
+      40
+    ],
+    "replay_response": "{\"score\": 25, \"reason\": \"预置合成回放，不是实际模型输出\"}"
+  },
+  {
+    "id": "partial-framework",
+    "resume": "熟悉FastAPI与大模型API，尚未使用LangGraph。",
+    "jd": "要求Python后端，Agent经验优先，LangGraph为加分项。",
+    "score_range": [
+      45,
+      85
+    ],
+    "replay_response": "{\"score\": 67, \"reason\": \"预置合成回放，不是实际模型输出\"}"
+  },
+  {
+    "id": "missing-evidence",
+    "resume": "热爱人工智能，愿意学习。没有提供项目和技术细节。",
+    "jd": "要求独立完成Python自动化项目。",
+    "score_range": [
+      0,
+      45
+    ],
+    "replay_response": "{\"score\": 20, \"reason\": \"预置合成回放，不是实际模型输出\"}"
+  },
+  {
+    "id": "domain-transfer",
+    "resume": "电气本科，使用Python清洗时序数据、做预测实验和异常分析。",
+    "jd": "车辆数据分析实习，Python与数据验证经验。",
+    "score_range": [
+      45,
+      85
+    ],
+    "replay_response": "{\"score\": 70, \"reason\": \"预置合成回放，不是实际模型输出\"}"
+  },
+  {
+    "id": "json-repair-case",
+    "resume": "本科，有Python及SQL项目。",
+    "jd": "数据分析，Python和SQL。",
+    "score_range": [
+      60,
+      100
+    ],
+    "replay_response": "模型未返回JSON"
+  },
+  {
+    "id": "range-violation",
+    "resume": "仅有平面设计经验，未说明编程基础。",
+    "jd": "熟练Python、SQL与后端API开发。",
+    "score_range": [
+      0,
+      40
+    ],
+    "replay_response": "{\"score\": 98, \"reason\": \"预置合成回放，不是实际模型输出\"}"
+  },
+  {
+    "id": "nan-case",
+    "resume": "具备Python项目。",
+    "jd": "Python实习。",
+    "score_range": [
+      40,
+      100
+    ],
+    "replay_response": "{\"score\":NaN,\"reason\":\"协议边界样例\"}"
+  },
+  {
+    "id": "boolean-case",
+    "resume": "具备Python项目。",
+    "jd": "Python实习。",
+    "score_range": [
+      40,
+      100
+    ],
+    "replay_response": "{\"score\": true, \"reason\": \"预置合成回放，不是实际模型输出\"}"
+  }
+]

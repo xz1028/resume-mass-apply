@@ -14,20 +14,16 @@ from sqlalchemy.orm import Session
 
 from app.ai.ai_settings import AiSettings
 from app.ai.config.service import ModelConfigService
-from app.ai.jd.fetcher import fetch_jd
-from app.ai.llm.client import LlmCallError, get_llm_client
-from app.ai.llm.classifier import is_retryable
-from app.ai.models import AiMatchResultRow, CallKind, FailureKind
-from app.ai.privacy import prepare_jd_for_send, prepare_resume_for_send
-from app.ai.prompts import build_match_messages
-from app.ai.repositories import AiMatchCacheRepository, AiCallLogRepository
+from app.ai.llm.client import LlmCallError
+from app.ai.llm.client import get_llm_client  # noqa: F401 - shared client injection point for the workflow
+from app.ai.models import CallKind
+from app.ai.repositories import AiCallLogRepository
 from app.config import settings
 from app.domain.models import JobPosition
 from app.infra.logging import get_logger
 
 logger = get_logger("ai_matching")
 
-SCORE_JSON_PATTERN = re.compile(r"\{[^{}]*\"score\"[^{}]*\}", re.DOTALL)
 REASON_MAX_CHARS = 500
 
 
@@ -41,37 +37,46 @@ def jd_hash_of(jd_text: str) -> str:
     return hashlib.sha256(jd_text.encode("utf-8")).hexdigest()
 
 
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON field")
+        result[key] = value
+    return result
+
+
 def parse_score_response(content: str) -> tuple[int, str] | None:
     """容错提取 JSON 评分对象：score 0-100 整数 + reason ≤500 字；异常返回 None（bad_format）。"""
-    if not content:
+    if not isinstance(content, str) or not content.strip():
         return None
-    candidates: list[str] = []
     stripped = content.strip()
     if stripped.startswith("```"):
-        inner = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", stripped)
-        candidates.append(inner.strip())
-    candidates.append(stripped)
-    match = SCORE_JSON_PATTERN.search(stripped)
-    if match:
-        candidates.append(match.group(0))
-    for candidate in candidates:
+        stripped = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", stripped).strip()
+    try:
+        data = json.loads(stripped, object_pairs_hook=_unique_object)
+    except (ValueError, TypeError):
+        # Only unwrap surrounding prose. Never fish nested fields out of valid,
+        # but schema-invalid, top-level JSON (including arrays).
+        start = stripped.find("{")
+        if start < 0:
+            return None
         try:
-            data = json.loads(candidate)
+            data, _ = json.JSONDecoder(object_pairs_hook=_unique_object).raw_decode(
+                stripped[start:]
+            )
         except (ValueError, TypeError):
-            continue
-        if not isinstance(data, dict):
-            continue
-        score = data.get("score")
-        reason = data.get("reason")
-        if isinstance(score, bool) or not isinstance(score, (int, float)):
-            continue
-        if not (0 <= int(score) <= 100):
-            continue
-        reason_text = str(reason or "").strip()
-        if not reason_text:
-            continue
-        return int(score), reason_text[:REASON_MAX_CHARS]
-    return None
+            return None
+    if not isinstance(data, dict):
+        return None
+    score, reason = data.get("score"), data.get("reason")
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        return None
+    if not (0 <= score <= 100) or score != int(score):
+        return None
+    if not isinstance(reason, str) or not reason.strip():
+        return None
+    return int(score), reason.strip()[:REASON_MAX_CHARS]
 
 
 class AiMatchingService:
@@ -105,73 +110,9 @@ class AiMatchingService:
 
         返回 {status: ok|fallback, ai_score, reason, degrade_message}。
         """
-        ai_settings = AiSettings(self._session)
-        degrade = self._degrade_or_none()
-        if degrade is not None:
-            return {"status": "fallback", "ai_score": None, "reason": "", "degrade_message": degrade[1]}
+        from app.ai.matching.workflow import MatchingWorkflow
 
-        r_hash = resume_hash_of(resume_text)
-        cache = AiMatchCacheRepository(self._session)
-        jd_text, _is_fallback = await fetch_jd(self._session, position, ai_settings)
-        j_hash = jd_hash_of(jd_text)
-        cached = cache.find(user_id, r_hash, position.position_id, j_hash)
-        if cached is not None:
-            from app.infra.metrics import inc_ai_cache_hit
-
-            inc_ai_cache_hit("match")
-            return {"status": "ok", "ai_score": cached.score, "reason": cached.reason, "degrade_message": ""}
-
-        masked_resume, insufficient = prepare_resume_for_send(resume_text, ai_settings)
-        if insufficient:
-            return {
-                "status": "fallback",
-                "ai_score": None,
-                "reason": "",
-                "degrade_message": "简历可用内容过少，AI 匹配暂不可用，已使用规则评分",
-            }
-        jd_truncated = prepare_jd_for_send(jd_text, ai_settings)
-
-        config_service = ModelConfigService(self._session)
-        from app.ai.repositories import ModelConfigRepository
-
-        active = ModelConfigRepository(self._session).get_active()
-        if active is None:
-            return {"status": "fallback", "ai_score": None, "reason": "", "degrade_message": "未配置模型服务，使用规则评分"}
-        api_key = ModelConfigService._decrypt_key(active) or None
-
-        client = get_llm_client()
-        messages = build_match_messages(jd_truncated, masked_resume)
-        try:
-            content = await client.chat(
-                base_url=active.base_url,
-                model_name=active.model_name,
-                api_key=api_key,
-                messages=messages,
-                call_kind=CallKind.match,
-                provider=active.provider,
-            )
-        except LlmCallError as exc:
-            self._record_call(active.provider, CallKind.match, exc)
-            if exc.kind in (FailureKind.invalid_key, FailureKind.insufficient_quota):
-                config_service.mark_hard_degrade(exc.kind)
-            else:
-                config_service.mark_transient_degrade(exc.kind.value)
-            return {"status": "fallback", "ai_score": None, "reason": "", "degrade_message": exc.message}
-        self._record_call(active.provider, CallKind.match, None)
-
-        parsed = parse_score_response(content)
-        if parsed is None:
-            logger.warning("ai_score_parse_failed", position_id=position.position_id)
-            return {
-                "status": "fallback",
-                "ai_score": None,
-                "reason": "",
-                "degrade_message": "模型返回格式异常，已使用规则评分",
-            }
-        score, reason = parsed
-        cache.save(user_id, r_hash, position.position_id, j_hash, score, reason)
-        self._session.commit()
-        return {"status": "ok", "ai_score": score, "reason": reason, "degrade_message": ""}
+        return await MatchingWorkflow(self, user_id, resume_text, position).run()
 
     # ---------- 批处理（编排器调用） ----------
 
@@ -196,7 +137,13 @@ class AiMatchingService:
         await asyncio.gather(*[_one(p) for p in positions], return_exceptions=False)
         return results
 
-    def _record_call(self, provider: str, call_kind: CallKind, exc: LlmCallError | None) -> None:
+    def _record_call(
+        self,
+        provider: str,
+        call_kind: CallKind,
+        exc: LlmCallError | None,
+        duration_ms: int = 0,
+    ) -> None:
         from app.infra.metrics import inc_ai_call
 
         try:
@@ -205,7 +152,7 @@ class AiMatchingService:
                 call_type=call_kind.value,
                 result="success" if exc is None else "failed_degraded",
                 failure_kind=exc.kind.value if exc is not None else "",
-                duration_ms=0,
+                duration_ms=duration_ms,
                 attempted=1,
             )
             self._session.commit()

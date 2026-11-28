@@ -168,3 +168,22 @@ class AiBatchTaskRow(Base):
     degrade_message: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class AiMatchRunRow(Base):
+    """脱敏执行轨迹；不存输入、输出正文或凭证，不作为质量标签。"""
+
+    __tablename__ = "ai_match_runs"
+    __table_args__ = (Index("ix_ai_match_runs_user_time", "user_id", "created_at"),)
+
+    run_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id: Mapped[str] = mapped_column(String(64))
+    position_id: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16))
+    failure_kind: Mapped[str] = mapped_column(String(32), default="")
+    cache_hit: Mapped[bool] = mapped_column(Boolean, default=False)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    llm_calls: Mapped[int] = mapped_column(Integer, default=0)
+    repair_count: Mapped[int] = mapped_column(Integer, default=0)
+    stages_json: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)

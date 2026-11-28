@@ -18,6 +18,7 @@ dependencies = [
     "structlog>=24.1",
     "prometheus-client>=0.20",
     "playwright>=1.40",
+    "langgraph>=1.0,<2",
 ]
 
 [project.optional-dependencies]
@@ -33,6 +34,11 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 include = ["app*"]
 
+[tool.setuptools.package-data]
+app = ["static/*", "static/**/*", "platforms/demo_data/*.json"]
+"app.ai.matching" = ["eval_cases.json"]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]

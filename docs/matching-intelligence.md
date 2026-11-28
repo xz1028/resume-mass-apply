@@ -71,6 +71,8 @@ python -m app.ai.matching.evaluate --live --base-url http://127.0.0.1:11434/v1 -
 
 ## 可复用分析Skill
 
+评测文件采用UTF-8保存中文；控制台JSON中的非ASCII字符使用转义，兼容Windows英文代码页及重定向管道，两者解码后内容相同。
+
 [skills/matching-analysis/SKILL.md](../skills/matching-analysis/SKILL.md)提供分析窗口、SQL口径、失败定位和结果验证的指令。可让Codex、Claude Code等支持Skill的工具读取，或按相应工具规则安装。工作台不会自动加载该文件作为模型Prompt；本次没有修改用户的全局Skill配置。
 
 ## 验证与能力边界

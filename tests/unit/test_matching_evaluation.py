@@ -1,6 +1,9 @@
 import json
+import os
 import subprocess
 import sys
+
+import pytest
 
 
 def test_evaluation_separates_invalid_outputs_and_score_band_agreement():
@@ -31,15 +34,21 @@ def test_evaluation_separates_invalid_outputs_and_score_band_agreement():
     assert report["quality_claim_allowed"] is False
 
 
-def test_replay_cli_produces_report_and_identifies_fixture_mode(tmp_path):
+@pytest.mark.parametrize("console_encoding", ["utf-8", "cp1252"])
+def test_replay_cli_produces_report_and_identifies_fixture_mode(
+    tmp_path, console_encoding
+):
     target = tmp_path / "report.json"
     run = subprocess.run(
         [sys.executable, "-m", "app.ai.matching.evaluate", "--output", str(target)],
         capture_output=True,
         text=True,
+        encoding="ascii",
+        env={**os.environ, "PYTHONIOENCODING": console_encoding + ":strict"},
     )
     assert run.returncode == 0, run.stderr
-    report = json.loads(target.read_text())
+    report = json.loads(target.read_text(encoding="utf-8"))
+    assert json.loads(run.stdout) == report
     assert report["mode"] == "fixture_replay" and report["total"] == 12
     assert report["schema_valid_rate"] < 1
     assert report["quality_claim_allowed"] is False

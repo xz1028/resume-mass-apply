@@ -134,7 +134,9 @@ def main():
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(rendered + "\n", encoding="utf-8")
-    print(rendered)
+    # Keep redirected stdout valid on legacy Windows code pages; the report file
+    # retains readable UTF-8 Chinese. Both decode to the same JSON object.
+    print(json.dumps(report, ensure_ascii=True, indent=2))
 
 
 if __name__ == "__main__":

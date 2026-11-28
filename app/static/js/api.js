@@ -249,6 +249,11 @@ function getStatistics(signal) {
   return request('/api/v1/delivery-statistics', { signal });
 }
 
+/** 匹配流程运行分析；结果可用率不代表推荐准确率。 */
+function getMatchingAnalytics(days, signal) {
+  return request('/api/v1/ai/matching-analytics', { query: { days: days || 30 }, signal });
+}
+
 /** 21. 平台列表 @returns {Promise<Array<Platform>>} */
 function listPlatforms(signal) {
   return request('/api/v1/platforms', { signal });

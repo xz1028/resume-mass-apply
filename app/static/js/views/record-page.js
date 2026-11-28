@@ -57,6 +57,31 @@ const RecordPage = {
     /* ---------- 统计区（独立 ViewState，与记录区互不影响） ---------- */
     const statsState = reactive({ phase: 'loading', data: null });
 
+    const matchState = reactive({ phase: 'loading', days: 30, data: null });
+    let matchController = null;
+    const stageLabels = { gate: '检查配置', context: '准备资料', score: '模型评分',
+      validate: '校验评分', repair: '重新生成', save: '保存结果' };
+    const failureLabels = { bad_format: '评分格式异常', timeout: '请求超时',
+      invalid_key: '认证失败', insufficient_quota: '额度不足', rate_limited: '请求限流',
+      unreachable: '模型连接失败', input_insufficient: '简历内容不足', ai_disabled: 'AI未启用',
+      no_active_config: '未配置模型', config_cooldown: '模型暂不可用', internal_error: '执行异常' };
+    function percent(value) { return value == null ? '—' : (value * 100).toFixed(1) + '%'; }
+    async function loadMatching() {
+      if (matchController) matchController.abort();
+      matchController = new AbortController();
+      const controller = matchController;
+      matchState.phase = 'loading';
+      try {
+        const data = await getMatchingAnalytics(matchState.days, controller.signal);
+        if (controller.signal.aborted) return;
+        matchState.data = data;
+        matchState.phase = 'ready';
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+        matchState.phase = 'error';
+      }
+    }
+
     async function loadStats() {
       statsState.phase = 'loading';
       try {
@@ -103,15 +128,18 @@ const RecordPage = {
     onMounted(() => {
       loadRecords();
       loadStats();
+      loadMatching();
     });
 
     onUnmounted(() => {
       if (recordsController) recordsController.abort();
+      if (matchController) matchController.abort();
     });
 
     return {
       filters, recordsState, loadRecords, onFilterChange, onPageChange, STATUS_OPTIONS,
       statsState, loadStats, statusDistItems, platformDistText, trendBars,
+      matchState, loadMatching, percent, stageLabels, failureLabels,
       TREND_W, TREND_H, TREND_PAD,
       deliveryStatusLabel, formatTime, relativeTime, isStale,
       navigate,
@@ -119,6 +147,47 @@ const RecordPage = {
   },
   template: `
     <div>
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:12px">
+          <h2 class="card-title" style="margin:0">AI 匹配分析</h2>
+          <label>统计范围
+            <select class="select" v-model.number="matchState.days" @change="loadMatching" style="width:100px">
+              <option :value="7">近7天</option><option :value="30">近30天</option><option :value="90">近90天</option>
+            </select>
+          </label>
+          <button class="btn" @click="loadMatching" :disabled="matchState.phase === 'loading'">刷新分析</button>
+        </div>
+        <loading-skeleton v-if="matchState.phase === 'loading'" :rows="3"></loading-skeleton>
+        <error-banner v-else-if="matchState.phase === 'error'" message="匹配分析加载失败，请重试" @retry="loadMatching"></error-banner>
+        <template v-else-if="matchState.data">
+          <div class="stat-grid">
+            <div class="stat-card"><div class="stat-value">{{ matchState.data.summary.total_runs }}</div><div class="stat-label">执行次数</div></div>
+            <div class="stat-card"><div class="stat-value">{{ percent(matchState.data.summary.success_rate) }}</div><div class="stat-label">结果可用率</div></div>
+            <div class="stat-card"><div class="stat-value">{{ percent(matchState.data.summary.cache_hit_rate) }}</div><div class="stat-label">缓存命中率</div></div>
+            <div class="stat-card"><div class="stat-value">{{ matchState.data.summary.repair_count }}</div><div class="stat-label">格式修正次数</div></div>
+          </div>
+          <p class="muted">结果可用率表示返回合法评分的执行占比，包含缓存复用，不代表匹配准确率；执行记录按用户最多保留最近{{ matchState.data.window.run_retention }}条。</p>
+          <div v-if="matchState.data.failures.length" style="margin-top:12px">
+            <strong>回退规则评分的原因</strong>
+            <p v-for="item in matchState.data.failures" :key="item.failure_kind">{{ failureLabels[item.failure_kind] || item.failure_kind }}：{{ item.count }} 次</p>
+          </div>
+          <div v-if="matchState.data.score_by_industry.length" style="overflow-x:auto;margin-top:12px">
+          <table class="table">
+            <caption style="text-align:left;margin-bottom:8px">各行业匹配分布（每个职位取统计期内最新评分）</caption>
+            <thead><tr><th>行业</th><th>职位数</th><th>平均匹配分</th></tr></thead>
+            <tbody><tr v-for="item in matchState.data.score_by_industry" :key="item.industry"><td>{{ item.industry }}</td><td>{{ item.positions }}</td><td>{{ item.avg_score }}</td></tr></tbody>
+          </table>
+          </div>
+          <p v-if="!matchState.data.recent_runs.length" class="muted" style="margin-top:12px">暂无执行记录。完成一次 AI 匹配后，可在这里查看处理过程。</p>
+          <div v-else style="margin-top:16px">
+            <strong>最近执行记录</strong>
+            <details v-for="run in matchState.data.recent_runs" :key="run.run_id" style="padding:10px 0;border-bottom:1px solid var(--border)">
+              <summary style="cursor:pointer">职位 {{ run.position_id }} · {{ run.status === 'ok' ? (run.cache_hit ? '缓存复用' : '已生成评分') : '已回退规则评分' }} · {{ run.duration_ms }} ms</summary>
+              <ol style="padding-left:24px;margin-top:8px"><li v-for="(step,index) in run.stages" :key="index">{{ stageLabels[step.node] || step.node }} · {{ step.status === 'invalid' ? '校验未通过' : step.status === 'fallback' ? '回退规则' : '完成' }} · {{ step.duration_ms }} ms</li></ol>
+            </details>
+          </div>
+        </template>
+      </div>
       <!-- 统计区（独立降级：失败不影响记录列表） -->
       <div class="card">
         <div class="card-title">投递统计</div>
@@ -175,6 +244,7 @@ const RecordPage = {
           @action="navigate('#/positions')"
         ></empty-state>
         <template v-else>
+          <div style="overflow-x:auto">
           <table class="table">
             <thead>
               <tr><th>职位名称</th><th>公司</th><th>平台</th><th>投递时间</th><th>当前状态</th><th>使用简历</th></tr>
@@ -198,6 +268,7 @@ const RecordPage = {
               </tr>
             </tbody>
           </table>
+          </div>
           <pagination
             :page="recordsState.page"
             :page-size="recordsState.pageSize"

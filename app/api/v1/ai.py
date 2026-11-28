@@ -5,18 +5,40 @@
 测试草稿 Key 不落库；put 时审计关键变更。
 """
 
-from fastapi import APIRouter, Depends
+from datetime import datetime, timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_session
-from app.api.v1.errors import InvalidParamError, NotFoundError
+from app.api.deps import get_current_user_id, get_session
 from app.ai.ai_settings import AiSettings
 from app.ai.config.service import ModelConfigService
 from app.ai.greeting.service import GreetingService
 from app.ai.tasks import AiTaskOrchestrator
 
 router = APIRouter(prefix="/api/v1/ai", tags=["ai"])
+
+
+@router.get("/matching-analytics")
+def get_matching_analytics(
+    days: int = Query(default=30, ge=1, le=365),
+    since: datetime | None = None,
+    until: datetime | None = None,
+    user_id: str = Depends(get_current_user_id),
+    session: Session = Depends(get_session),
+) -> dict:
+    """运行成功率/缓存/降级分类及最新职位评分；不是模型准确率。"""
+    from app.ai.matching.analytics import matching_analytics
+
+    def local_naive(value):
+        return value.astimezone().replace(tzinfo=None) if value.tzinfo else value
+
+    end = local_naive(until) if until else datetime.now()
+    start = local_naive(since) if since else end - timedelta(days=days)
+    if start >= end:
+        raise HTTPException(status_code=422, detail="开始时间必须早于结束时间")
+    return matching_analytics(session, user_id, start, end)
 
 
 # ---------- DTO ----------
@@ -236,10 +258,12 @@ def list_greetings(
     from app.ai.models import AiBatchTaskRow
 
     row = session.scalar(
-        select(AiBatchTaskRow).where(
+        select(AiBatchTaskRow)
+        .where(
             AiBatchTaskRow.kind == "greeting",
             AiBatchTaskRow.delivery_task_id == task_id,
-        ).order_by(AiBatchTaskRow.created_at.desc())
+        )
+        .order_by(AiBatchTaskRow.created_at.desc())
     )
     all_ready = row is not None and row.status in ("completed", "rejected")
     return {

@@ -43,7 +43,6 @@ class OpenAICompatClient:
     def __init__(self) -> None:
         self._http = httpx.AsyncClient(
             timeout=httpx.Timeout(30.0),
-            proxies=None,  # 强制直连，不配置代理
             trust_env=False,
         )
 
@@ -94,11 +93,11 @@ class OpenAICompatClient:
                         if not isinstance(content, str) or not content.strip():
                             raise ValueError("空响应")
                         return content
-                    except (ValueError, KeyError, TypeError) as exc:
+                    except (ValueError, KeyError, IndexError, TypeError):
                         kind = FailureKind.bad_format
                         last_error = LlmCallError(kind, failure_message(kind, provider))
                         logger.warning("llm_call_failed", provider=provider, call_type=call_kind.value,
-                                       kind=kind.value, reason=f"响应解析失败: {exc}", attempt=attempted)
+                                       kind=kind.value, reason="响应结构无效", attempt=attempted)
                 else:
                     body_text = ""
                     try:

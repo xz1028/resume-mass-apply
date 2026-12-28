@@ -49,7 +49,8 @@ class MatchingService:
         positions = self._candidate_positions(user_id)
         fingerprint = self._positions_fingerprint(positions)
 
-        cache_key = (user_id, resume.resume_id, content_hash, fingerprint)
+        profile = SeekerRepository(self._session).get_or_create(user_id)
+        cache_key = (user_id, resume.resume_id, content_hash, fingerprint, tuple(profile.intention.to_dict().items()))
         cached = _cache.get(cache_key)
         now = time.monotonic()
         if cached and now - cached[0] <= settings.matching_cache_ttl_seconds:
@@ -68,7 +69,6 @@ class MatchingService:
                 ],
             }
 
-        profile = SeekerRepository(self._session).get_or_create(user_id)
         engine = WeightedFactorEngine(
             weights={
                 "skill": settings.weight_skill,
@@ -80,7 +80,7 @@ class MatchingService:
         )
         resume_profile = engine.build_resume_profile(raw)
         scored: list[tuple[JobPosition, MatchScore]] = [
-            (p, engine.compute_score(resume_profile, self._to_position_dto(p)))
+            (p, engine.compute_score(resume_profile, p))
             for p in positions
         ]
         scored.sort(key=lambda item: item[1].value, reverse=True)
@@ -97,7 +97,7 @@ class MatchingService:
         match_score 字段语义与推荐排序行为完全不变。
         """
         result = self.get_recommendations(user_id, top_n=10**6)
-        items = result["items"]
+        items = [dict(item) for item in result["items"]]
         try:
             from app.ai.effective import overlay_effective_scores
 
@@ -133,22 +133,4 @@ class MatchingService:
     def _positions_fingerprint(positions: list[JobPosition]) -> tuple:
         if not positions:
             return (0, "")
-        max_fetched = max(p.fetched_at for p in positions)
-        return (len(positions), max_fetched.isoformat())
-
-    @staticmethod
-    def _to_position_dto(p: JobPosition):
-        from app.platforms.spi import PositionDTO
-
-        return PositionDTO(
-            position_id=p.position_id,
-            platform_id=p.platform_id,
-            title=p.title,
-            company=p.company,
-            city=p.city,
-            salary_min=p.salary_min,
-            salary_max=p.salary_max,
-            industry=p.industry,
-            experience_req=p.experience_req,
-            publish_expire_at=p.publish_expire_at,
-        )
+        return tuple((p.key, p.fetched_at, p.jd_fetched_at, hash(p.jd_text), p.title, p.company, p.city, p.salary_min, p.salary_max, p.experience_req, p.industry) for p in positions)

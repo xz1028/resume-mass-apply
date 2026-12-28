@@ -10,10 +10,8 @@ from fastapi import APIRouter
 router = APIRouter(prefix="/api/v1/platform-access", tags=["browser-component"])
 
 GUIDE_TEXT = (
-    "浏览器自动化组件未随核心包分发（控制体积）。"
-    "如需启用真实平台投递：安装 Python 3.11 后执行 pip install playwright，"
-    "或参考分发包 RELEASE_NOTES 中的组件获取指引；"
-    "模拟招聘平台的演示旅程不受影响。"
+    "绿色包不含 Playwright。如需启用真实平台，请按开发者指南在 Python 源码环境运行。"
+    "模拟招聘平台的演示不受影响。"
 )
 
 

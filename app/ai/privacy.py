@@ -12,7 +12,7 @@ from app.infra.logging import get_logger
 
 logger = get_logger("privacy")
 
-PHONE_PATTERN = re.compile(r"1[3-9]\d{9}")
+PHONE_PATTERN = re.compile(r"(?:\+?86[ -]?)?1[3-9]\d[ -]?\d{4}[ -]?\d{4}")
 EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
 PHONE_PLACEHOLDER = "[手机号已隐藏]"
@@ -63,7 +63,7 @@ def _truncate_by_paragraph_weight(text: str, limit: int, priority_marks: tuple, 
     total = 0
     for para in ranked:
         if total + len(para) + 1 > limit:
-            if weight(para) == 0 and total == 0:
+            if total == 0:
                 kept.append(para[:limit])
             break
         kept.append(para)
@@ -106,4 +106,4 @@ def prepare_resume_for_send(resume_text: str, ai_settings: AiSettings) -> tuple[
 
 
 def prepare_jd_for_send(jd_text: str, ai_settings: AiSettings) -> str:
-    return truncate_jd(jd_text, ai_settings)
+    return truncate_jd(mask_text(jd_text, ai_settings), ai_settings)

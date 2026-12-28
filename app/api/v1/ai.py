@@ -269,6 +269,7 @@ def list_greetings(
     return {
         "all_ready": all_ready,
         "status": row.status if row else "none",
+        "degrade_message": row.degrade_message if row else "",
         "items": items,
     }
 

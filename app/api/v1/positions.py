@@ -36,7 +36,7 @@ class PositionPageDTO(BaseModel):
 
 def _to_dto(p) -> PositionDTO:
     return PositionDTO(
-        position_id=p.position_id,
+        position_id=p.key,
         platform_id=p.platform_id,
         title=p.title,
         company=p.company,

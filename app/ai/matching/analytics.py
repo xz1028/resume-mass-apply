@@ -1,16 +1,17 @@
 """Read-only, parameterized SQL reports. Operational success is not matching accuracy."""
 
 import json
+from collections import defaultdict
 from datetime import datetime
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+
 from app.config import settings
+from app.repositories.repos import PositionRepository
 
 
-def matching_analytics(
-    session: Session, user_id: str, since: datetime, until: datetime
-) -> dict:
+def matching_analytics(session: Session, user_id: str, since: datetime, until: datetime) -> dict:
     # sqlite3 legacy mode does not BEGIN on SELECT. Pin the report's queries to
     # one WAL snapshot even while another connection writes or evicts runs.
     connection = session.connection()
@@ -42,12 +43,8 @@ def matching_analytics(
         .one()
     )
     total = summary["total_runs"]
-    summary["success_rate"] = (
-        round(summary["successful_runs"] / total, 4) if total else None
-    )
-    summary["cache_hit_rate"] = (
-        round(summary["cache_hits"] / total, 4) if total else None
-    )
+    summary["success_rate"] = round(summary["successful_runs"] / total, 4) if total else None
+    summary["cache_hit_rate"] = round(summary["cache_hits"] / total, 4) if total else None
     failures = [
         dict(r)
         for r in session.execute(
@@ -60,29 +57,34 @@ def matching_analytics(
         ).mappings()
     ]
     # Latest score per position prevents repeated resume/JD versions biasing the average.
-    # Metadata is also deduplicated, so a join cannot multiply score rows.
-    industries = [
-        dict(r)
-        for r in session.execute(
+    # Resolve the public keys through the platform-aware repository. Joining on a
+    # raw external ID would attribute a score to a different platform's industry.
+    latest = dict(
+        session.execute(
             text("""
         WITH ranked_scores AS (
             SELECT position_id, score,
                    ROW_NUMBER() OVER (PARTITION BY position_id ORDER BY generated_at DESC,id DESC) AS rn
             FROM ai_match_results
             WHERE user_id=:user_id AND generated_at>=:since AND generated_at<:until
-        ), ranked_positions AS (
-            SELECT position_id,industry,
-                   ROW_NUMBER() OVER (PARTITION BY position_id ORDER BY fetched_at DESC,id DESC) AS rn
-            FROM job_positions
         )
-        SELECT COALESCE(NULLIF(p.industry,''),'未分类') AS industry,
-               COUNT(*) AS positions, ROUND(AVG(s.score),2) AS avg_score
-        FROM ranked_scores s LEFT JOIN ranked_positions p ON s.position_id=p.position_id AND p.rn=1
-        WHERE s.rn=1 GROUP BY COALESCE(NULLIF(p.industry,''),'未分类')
-        ORDER BY positions DESC,industry
+        SELECT position_id, score FROM ranked_scores WHERE rn=1
     """),
             params,
-        ).mappings()
+        ).all()
+    )
+    jobs = PositionRepository(session).get_by_ids(list(latest))
+    industries_by_key = {job.key: job.industry for job in jobs}
+    by_industry = defaultdict(list)
+    for key, score in latest.items():
+        by_industry[industries_by_key.get(key) or "未分类"].append(score)
+    industries = [
+        {
+            "industry": industry,
+            "positions": len(scores),
+            "avg_score": round(sum(scores) / len(scores), 2),
+        }
+        for industry, scores in sorted(by_industry.items(), key=lambda item: (-len(item[1]), item[0]))
     ]
     recent = []
     for row in session.execute(

@@ -44,6 +44,8 @@ class PositionDTO:
     industry: str = ""
     experience_req: str = ""
     publish_expire_at: datetime = field(default_factory=datetime.now)
+    detail_url: str = ""
+    signals: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -62,6 +64,8 @@ class ApplyResult:
     failure_reason: str | None = None
     receipt_time: datetime | None = None
     receipt_seq: int | None = None
+    # 空值兼容旧适配器。真实平台只按已验证的动作分类，待核实禁止重发。
+    outcome: str = ""  # contacted / messaged / delivered / unverified
 
 
 @dataclass

@@ -11,7 +11,15 @@ from app.infra.logging import get_logger
 logger = get_logger("state_machine")
 
 ALLOWED_TRANSITIONS: dict[DeliveryStatus, frozenset[DeliveryStatus]] = {
+    **{state: frozenset({
+        DeliveryStatus.viewed, DeliveryStatus.interview_invited, DeliveryStatus.rejected,
+        DeliveryStatus.delivered, DeliveryStatus.expired,
+    }) for state in (DeliveryStatus.contacted, DeliveryStatus.messaged, DeliveryStatus.unverified)},
+    DeliveryStatus.no_reply: frozenset({DeliveryStatus.viewed,DeliveryStatus.interview_invited,DeliveryStatus.rejected}),
+    DeliveryStatus.replied: frozenset({DeliveryStatus.interview_invited,DeliveryStatus.rejected}),
+    DeliveryStatus.offer: frozenset(),
     DeliveryStatus.pending: frozenset({
+        DeliveryStatus.contacted, DeliveryStatus.messaged, DeliveryStatus.unverified,
         DeliveryStatus.delivered,
         DeliveryStatus.failed,
         DeliveryStatus.expired,

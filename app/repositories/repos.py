@@ -201,6 +201,8 @@ class PositionRepository:
             publish_expire_at=row.publish_expire_at,
             fetched_at=row.fetched_at,
             expired=row.expired,
+            detail_url=row.detail_url or "",
+            signals=row.signals or {},
             jd_text=row.jd_text,
             jd_fetched_at=row.jd_fetched_at,
         )
@@ -227,11 +229,17 @@ class PositionRepository:
                 publish_expire_at=position.publish_expire_at,
                 fetched_at=position.fetched_at,
                 expired=position.expired,
+                detail_url=position.detail_url,
+                signals=position.signals,
                 jd_text=position.jd_text,
                 jd_fetched_at=position.jd_fetched_at,
             )
             self._session.add(row)
         else:
+            if (row.title, row.company, row.detail_url or "") != (position.title, position.company, position.detail_url):
+                row.jd_text = row.jd_fetched_at = None
+            row.detail_url = position.detail_url
+            row.signals = {**position.signals, **({"jd_source":"manual"} if row.jd_text and (row.signals or {}).get("jd_source") == "manual" else {})}
             row.title = position.title
             row.company = position.company
             row.city = position.city
@@ -249,18 +257,24 @@ class PositionRepository:
         return self._to_domain(row)
 
     def get(self, position_id: str) -> JobPosition | None:
-        row = self._session.scalar(
-            select(JobPositionRow).where(JobPositionRow.position_id == position_id)
-        )
-        return self._to_domain(row) if row else None
+        jobs = self.get_by_ids([position_id])
+        return jobs[0] if jobs else None
 
     def get_by_ids(self, position_ids: list[str]) -> list[JobPosition]:
-        if not position_ids:
-            return []
-        rows = self._session.scalars(
-            select(JobPositionRow).where(JobPositionRow.position_id.in_(position_ids))
-        ).all()
-        return [self._to_domain(r) for r in rows]
+        from app.domain.identity import position_pair
+        from sqlalchemy import tuple_
+
+        keys = list(dict.fromkeys(position_ids))
+        jobs = {}
+        for start in range(0, len(keys), 400):
+            pairs = [position_pair(k) for k in keys[start:start+400]]
+            rows = self._session.scalars(select(JobPositionRow).where(
+                tuple_(JobPositionRow.platform_id, JobPositionRow.position_id).in_(pairs)
+            ))
+            for row in rows:
+                job = self._to_domain(row)
+                jobs[job.key] = job
+        return [jobs[k] for k in keys if k in jobs]
 
     def list_active(
         self,
@@ -418,6 +432,14 @@ class TaskRepository:
         self._session.flush()
 
 
+def position_aliases(platform_id, position_id):
+    # Historical platform rows sometimes retained the page suffix in their ID.
+    if platform_id in {"job51","zhilian","boss_zhipin"}:
+        base = position_id.removesuffix(".html").removesuffix(".htm")
+        return (base, base+".html", base+".htm")
+    return (position_id,)
+
+
 class RecordRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -504,19 +526,37 @@ class RecordRepository:
         return [self._to_domain(r) for r in rows], int(total)
 
     def find_recent_delivered(
-        self, user_id: str, position_id: str, within_days: int = 30
+        self, user_id: str, position_id: str, within_days: int = 30, *, platform_id: str = "mock_platform"
     ) -> datetime | None:
         """30 天重复投递检查：索引点查最近一次成功投递时间。"""
         cutoff = datetime.now() - timedelta(days=within_days)
         delivered_at = self._session.scalar(
             select(func.max(DeliveryRecordRow.delivered_at)).where(
                 DeliveryRecordRow.user_id == user_id,
-                DeliveryRecordRow.position_id == position_id,
+                DeliveryRecordRow.platform_id == platform_id,
+                DeliveryRecordRow.position_id.in_(position_aliases(platform_id,position_id)),
                 DeliveryRecordRow.delivered_at.is_not(None),
                 DeliveryRecordRow.delivered_at >= cutoff,
             )
         )
         return delivered_at
+
+    def reserved(self, user_id, position):
+        return self._session.scalar(
+            select(DeliveryRecordRow.record_id)
+            .join(DeliveryTaskRow, DeliveryRecordRow.task_id == DeliveryTaskRow.task_id)
+            .where(
+                DeliveryRecordRow.user_id == user_id,
+                DeliveryRecordRow.platform_id == position.platform_id,
+                DeliveryRecordRow.position_id.in_(position_aliases(position.platform_id,position.position_id)),
+                or_(
+                    DeliveryRecordRow.status == "unverified",
+                    (DeliveryRecordRow.status == "pending") & (DeliveryTaskRow.status == "executing"),
+                    (DeliveryRecordRow.status.in_(["contacted","messaged","viewed","interview_invited","rejected","no_reply","replied","offer"]))
+                    & (DeliveryRecordRow.created_at >= datetime.now() - timedelta(days=30)),
+                ),
+            ).limit(1)
+        ) is not None
 
     def count_today(self, user_id: str, now: datetime | None = None) -> int:
         """按自然日统计当日已发起的投递数（每日上限口径）。"""
@@ -578,6 +618,7 @@ class RecordRepository:
     def list_syncable(self, user_id: str) -> list[DeliveryRecord]:
         """待状态同步的记录：非终态且已有平台回执引用。"""
         syncable = {
+            "unverified", "messaged", "contacted", "replied", "no_reply",
             DeliveryStatus.delivered.value,
             DeliveryStatus.viewed.value,
             DeliveryStatus.interview_invited.value,

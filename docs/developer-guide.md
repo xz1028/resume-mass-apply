@@ -11,7 +11,7 @@ python -m venv .venv
 pip install -e ".[dev]"
 
 # 2. 启动（零配置，全部配置项有默认值）
-uvicorn app.main:app --host 0.0.0.0 --port 8000
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 # 或双击 start.bat（含环境自检/就绪探测/自动打开浏览器）
 
 # 3. 验证
@@ -24,7 +24,7 @@ curl http://localhost:8000/api/v1/platforms
 ## 平台接入说明
 
 - **模拟招聘平台**（内置）：开箱即用，演示凭证 `valid-token`，授权后自动拉取 585 个演示职位
-- **真实平台**（BOSS直聘 / 智联招聘 / 前程无忧）：默认禁用，通过浏览器自动化接入（需 `pip install playwright`）
+- **真实平台**（BOSS直聘 / 智联招聘 / 前程无忧）：默认禁用，通过浏览器自动化接入（源码安装已包含 Playwright，另需本机 Edge 或 Chrome）
   - 启用前需在「平台授权与设置」页确认风险告知（非官方通道，账号存在被限制/封禁风险）
   - 推荐授权方式：浏览器登录授权（打开受控浏览器窗口，您在窗口中登录平台，登录态加密保存，密码不落盘）
   - 验证码一律转人工：弹出待处理横幅，点击「前往处理」在浏览器窗口中完成
@@ -42,6 +42,14 @@ curl http://localhost:8000/api/v1/platforms
 - **安全与隐私**：API Key AES-256-GCM 加密存储、界面永不回显、软件不内置任何 Key；简历默认脱敏手机号/邮箱后发送；本地 Ollama 模式数据不出本机
 - **降级保障**：未配置/调用失败/余额不足时自动回退规则评分与固定模板招呼语，全部既有功能不受影响
 - **成本控制**：JD/简历截断、同岗位缓存去重（24h TTL）、重试 ≤1 次、失败冷却 10 分钟
+
+## 选岗助手与反馈接口
+
+- `GET /api/v1/decisions` 支持 query、resume_id、strict、hide_agencies、page 和 page_size。跨平台同岗保留来源，后续调用使用接口返回的完整岗位标识。
+- `PUT /api/v1/decisions/jd` 接收 position_id 与 jd，覆盖该来源的本地描述。
+- `POST /api/v1/decisions/rerank` 接收 pairs 数组，每项含 position_id、resume_id，一次最多十项。调用外部服务前须征得使用者同意。
+- `POST /api/v1/delivery-tasks` 可传 resume_id 和 position_ids，确认前展示返回的 checklist，变更后需重新创建。
+- `PUT /api/v1/delivery-records/{record_id}/feedback` 接收 status，修改结果并保留审计。用 `GET /api/v1/outcomes` 查看分组统计，口径见[用户指南](user-guide.md)。
 
 ## API 使用示例（curl）
 
@@ -141,7 +149,7 @@ pytest tests/integration -q  # 集成测试（全链路 + 异常场景）
 pytest -q                    # 全部测试
 ```
 
-CI：`.github/workflows/ci.yml`（Windows runner + Python 3.11，push/PR 触发全量测试）。
+CI：`.github/workflows/ci.yml`（Windows runner + Python 3.12，运行全量测试并验证解压后的程序）。
 
 ## 构建发布包
 

@@ -7,6 +7,10 @@ PLATFORM_NAME = "智联招聘"
 
 LOGIN_URL = "https://passport.zhaopin.com/v5/login"
 SEARCH_URL_TEMPLATE = "https://sou.zhaopin.com/?jl={city_code}&kw={keyword}"
+DETAIL_URL_PATTERN = "https://www.zhaopin.com/jobdetail/"
+DETAIL_HOSTS = {"www.zhaopin.com", "jobs.zhaopin.com"}
+DETAIL_PATH = r"/(?:jobdetail/)?([A-Za-z0-9_-]+)\.html?"
+DETAIL_SUFFIX = ".htm"
 MY_APPLICATION_URL = "https://i.zhaopin.com/api/deliver/position?deliverState=0"
 
 CITY_CODE_MAP = {
@@ -32,6 +36,11 @@ CARD_COMPANY_SELECTORS = [".companyinfo__name", ".companyName", ".company-name"]
 CARD_SALARY_SELECTORS = [".jobinfo__salary", ".salary", ".job-salary"]
 CARD_CITY_SELECTORS = [".jobinfo__city", ".job-area", ".work-city"]
 CARD_LINK_SELECTORS = ["a.jobinfo__name", ".job-item a", "a[class*='positionName']"]
+CARD_EXPERIENCE_SELECTORS = [".jobinfo__experience", ".job-experience", ".work-years"]
+CARD_INDUSTRY_SELECTORS = [".companyinfo__industry", ".company-industry"]
+CARD_ACTIVITY_SELECTORS = [".recruiter-activity", ".hr-active-time"]
+CARD_PUBLISH_SELECTORS = [".jobinfo__publish-time", ".publish-time"]
+CARD_TAG_SELECTORS = [".jobinfo__tag", ".job-tag", ".company-tag"]
 
 DETAIL_CONTAINER_SELECTORS = [".job-detail-box", ".position-detail", ".job-intro"]
 DETAIL_PUBLISH_TIME_SELECTORS = [".job-update-time", ".publish-time"]
@@ -41,6 +50,11 @@ APPLY_BUTTON_SELECTORS = [".apply-btn", "a[ka='job_apply']", ".btn-apply"]
 RESUME_UPLOAD_SELECTORS = ["input[type='file']", ".upload-btn input"]
 RESUME_SELECT_SELECTORS = [".resume-item", ".resume-select"]
 APPLY_CONFIRM_SELECTORS = [".dialog-confirm", ".btn-submit", ".confirm-btn"]
+
+DETAIL_ACTION_SELECTORS = [".job-detail-header", ".job-header"]
+APPLY_CONFIRM_DIALOG_SELECTORS = [".apply-dialog", ".resume-dialog", "[role='dialog']"]
+APPLY_CONFIRM_BUTTON_SELECTORS = APPLY_CONFIRM_SELECTORS
+STATUS_SELECTORS = [".apply-status", ".delivery-status", ".status"]
 
 ALREADY_APPLIED_SELECTORS = [".apply-btn.disabled", ".applied-tag"]
 ALREADY_APPLIED_TEXTS = ["已申请", "已投递", "申请成功"]

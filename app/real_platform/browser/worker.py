@@ -56,6 +56,7 @@ class BrowserCommand:
     deadline_seconds: int = FETCH_DEADLINE_SECONDS
     command_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     done_event: threading.Event = field(default_factory=threading.Event, repr=False)
+    timed_out: threading.Event = field(default_factory=threading.Event, repr=False)
     result: object | None = None
     error: Exception | None = None
 
@@ -97,7 +98,7 @@ class PlatformBrowserWorker:
 
     # ---- 生命周期 ----
 
-    def bind_executor(self, executor, session_factory) -> None:
+    def bind_executor(self, executor, session_factory=None) -> None:
         """executor(page, command)->result：页面操作承载逻辑（适配器注入）。"""
         self._executor = executor
         self._session_factory = session_factory
@@ -125,6 +126,7 @@ class PlatformBrowserWorker:
         self._queue.put(command)
         remaining = command.deadline_deadline()
         if not command.done_event.wait(timeout=remaining + 5):
+            command.timed_out.set()
             raise CommandTimeoutError(
                 f"平台 {self.platform_id} 命令 {command.op_type.value} 超时（{remaining}s）"
             )
@@ -152,6 +154,8 @@ class PlatformBrowserWorker:
             command_id=command.command_id,
         )
         try:
+            if command.timed_out.is_set():
+                return
             page = self._ensure_session(command)
             self.state = SessionState.EXECUTING
             result = self._executor(page, command)

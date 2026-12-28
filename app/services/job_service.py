@@ -72,6 +72,8 @@ class JobService:
                         publish_expire_at=dto.publish_expire_at,
                         fetched_at=now,
                         expired=False,
+                        detail_url=getattr(dto, "detail_url", ""),
+                        signals=getattr(dto, "signals", {}),
                     )
                 )
             results[platform_id] = {"status": "ok", "fetched": len(dtos)}

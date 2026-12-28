@@ -1,45 +1,53 @@
-"""生效评分查询：圈选与展示共用的"当前生效评分"（AI 评分优先，降级/无 AI 时等于规则分）。
-
-设计（tasks 10.4）：effective_score 叠加字段不改 match_score 语义与推荐排序行为；
-AI 未启用/无缓存时 effective_score == match_score（与既有圈选结果完全一致）。
-"""
+"""增量轮询和条件圈选共用有效评分。读取绝不请求平台或模型。"""
 
 from sqlalchemy.orm import Session
 
+from app.ai.cache import job_hash, model_hash, resume_hash_of
+from app.ai.config.service import ModelConfigService
+from app.ai.inputs import load_resume
+from app.ai.models import AiMatchResultRow
+from app.ai.repositories import AiMatchCacheRepository, ModelConfigRepository
+from app.domain.models import JobPosition
 from app.infra.logging import get_logger
 
 logger = get_logger("effective_score")
 
 
-def overlay_effective_scores(session: Session, user_id: str, items: list[dict]) -> list[dict]:
-    """就地叠加 effective_score 字段；返回同一列表（调用方零适配）。"""
+def current_scores(
+    session: Session,
+    user_id: str,
+    positions: list[JobPosition],
+    resume_id: str | None = None,
+) -> dict[str, AiMatchResultRow]:
+    if not positions or ModelConfigService(session).availability()["state"] != "ready":
+        return {}
+    active = ModelConfigRepository(session).get_active()
+    if active is None:
+        return {}
+    resume = load_resume(session, user_id, resume_id)
+    if resume.error:
+        return {}
+    model = model_hash(session, active)
+    jobs = {p.key: job_hash(p, model) for p in positions}
+    return AiMatchCacheRepository(session).current(
+        user_id, resume_hash_of(resume.text, resume.resume_id), jobs
+    )
+
+
+def overlay_effective_scores(
+    session: Session, user_id: str, items: list[dict], resume_id: str | None = None
+) -> list[dict]:
+    """每次先清空旧叠加，避免规则缓存中残留过期或已禁用的 AI 分。"""
     for item in items:
-        item.setdefault("effective_score", item.get("match_score") or 0)
-    if not items:
-        return items
+        item["effective_score"] = item.get("match_score") or 0
     try:
-        from app.ai.ai_settings import AiSettings
-        from app.ai.matching.service import resume_hash_of
-
-        if not AiSettings(session).enabled:
-            return items
-
-        from app.ai.tasks import _get_resume_text
-
-        resume_text, owner = _get_resume_text(session)
-        if owner != user_id or not resume_text:
-            return items
-        r_hash = resume_hash_of(resume_text)
-
-        from app.ai.tasks import _find_any_score
-
+        positions = [item["position"] for item in items if item.get("position") is not None]
+        scores = current_scores(session, user_id, positions, resume_id)
         for item in items:
             position = item.get("position")
-            if position is None:
-                continue
-            cached = _find_any_score(session, user_id, r_hash, position.position_id)
+            cached = scores.get(position.key) if position else None
             if cached is not None:
                 item["effective_score"] = cached.score
-    except Exception:  # noqa: BLE001
-        logger.exception("effective_score_overlay_failed")
+    except Exception as exc:
+        logger.warning("effective_score_overlay_failed", error_type=type(exc).__name__)
     return items

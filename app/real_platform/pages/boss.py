@@ -11,6 +11,9 @@ PLATFORM_NAME = "BOSS直聘"
 LOGIN_URL = "https://www.zhipin.com/?ka=header-login"
 SEARCH_URL_TEMPLATE = "https://www.zhipin.com/web/geek/job?query={keyword}&city={city_code}"
 DETAIL_URL_PATTERN = "https://www.zhipin.com/job_detail/"
+DETAIL_HOSTS = {"www.zhipin.com", "zhipin.com"}
+DETAIL_PATH = r"/job_detail/([A-Za-z0-9_=-]+)\.html"
+DETAIL_SUFFIX = ".html"
 CHAT_URL_PATTERN = "https://www.zhipin.com/web/geek/chat"
 MY_MESSAGE_URL = "https://www.zhipin.com/web/geek/recommend"
 
@@ -39,6 +42,11 @@ CARD_COMPANY_SELECTORS = [".company-info a", ".company-name", "[ka='search_list_
 CARD_SALARY_SELECTORS = [".salary", ".job-salary"]
 CARD_CITY_SELECTORS = [".job-area", ".info-desc", ".job-area-wrapper"]
 CARD_LINK_SELECTORS = ["a.job-card-left", ".job-card-inner a", "a[ka^='search_list_job']"]
+CARD_EXPERIENCE_SELECTORS = [".job-experience", ".job-info .tag-list li:first-child"]
+CARD_INDUSTRY_SELECTORS = [".company-industry", ".company-info .tag-list li:first-child"]
+CARD_ACTIVITY_SELECTORS = [".boss-online-tag", ".boss-active-time", ".recruiter-activity"]
+CARD_PUBLISH_SELECTORS = [".job-publish-time", ".publish-time"]
+CARD_TAG_SELECTORS = [".job-tag", ".boss-tag", ".tag-list li"]
 
 # 详情页
 DETAIL_CONTAINER_SELECTORS = [".job-detail-box", ".job-detail", ".job-sec"]
@@ -49,7 +57,13 @@ CHAT_BUTTON_SELECTORS = [".op-btn-chat", "[ka='job_detail_chat']", ".btn-start-c
 GREETING_SEND_SELECTORS = [".chat-input", ".chat-message-input", "textarea"]
 GREETING_SEND_BUTTON_SELECTORS = [".send-btn", "[ka='send_message']"]
 
-# 已投递信号（幂等判定）
+# 只认当前会话中明确标记为发送成功的本人消息
+SENT_MESSAGE_SELECTORS = [".message-self.sent .message-text", "[data-direction='outgoing'][data-status='sent'] .message-text"]
+# 已沟通信号（幂等判定）
+DETAIL_ACTION_SELECTORS = [".job-banner", ".job-header"]
+CHAT_PANEL_SELECTORS = [".chat-dialog", ".chat-panel", "[role='dialog'].chat"]
+STATUS_SELECTORS = [".message-status", ".chat-status", ".status"]
+
 ALREADY_APPLIED_SELECTORS = [".btn-start-chat.disabled", ".chat-started", "[ka='job_detail_chat'].disabled"]
 ALREADY_APPLIED_TEXTS = ["继续沟通", "已沟通", "聊天中"]
 

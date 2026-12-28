@@ -2,13 +2,14 @@
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
+from app.domain.models import DeliveryStatus
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user_id, get_session
 from app.repositories.repos import PositionRepository, RecordRepository
-from app.services.tracking_service import TrackingService
+from app.domain.identity import position_key
 
 router = APIRouter(prefix="/api/v1", tags=["delivery-records"])
 
@@ -67,12 +68,14 @@ def list_delivery_records(
         page_size=page_size,
     )
     positions = {
-        p.position_id: p
-        for p in PositionRepository(session).get_by_ids([r.position_id for r in records])
+        p.key: p
+        for p in PositionRepository(session).get_by_ids(
+            [position_key(r.platform_id, r.position_id) for r in records]
+        )
     }
     items = []
     for r in records:
-        position = positions.get(r.position_id)
+        position = positions.get(position_key(r.platform_id, r.position_id))
         items.append(
             DeliveryRecordDTO(
                 record_id=r.record_id,
@@ -102,3 +105,65 @@ def get_delivery_statistics(
     session: Session = Depends(get_session),
 ) -> dict:
     return RecordRepository(session).statistics(user_id)
+
+
+@router.get("/outcomes")
+def outcomes(
+    days: int = Query(30, ge=1, le=365),
+    user_id: str = Depends(get_current_user_id),
+    session: Session = Depends(get_session),
+):
+    from app.services.outcomes import summary
+
+    return summary(session, user_id, days)
+
+
+class Feedback(BaseModel):
+    status: DeliveryStatus
+
+
+@router.put("/delivery-records/{record_id}/feedback")
+def feedback(
+    record_id: str,
+    req: Feedback,
+    user_id: str = Depends(get_current_user_id),
+    session: Session = Depends(get_session),
+):
+    from sqlalchemy import update
+    from app.repositories.orm import DeliveryRecordRow, DeliveryTaskRow
+    from app.infra.audit import record_audit, AuditAction
+    from app.api.v1.errors import TaskStateConflictError, NotFoundError
+
+    row = session.get(DeliveryRecordRow, record_id)
+    if not row or row.user_id != user_id:
+        raise NotFoundError("找不到这条投递记录")
+    task = session.get(DeliveryTaskRow, row.task_id)
+    if req.status.value == "pending" or (task and task.status == "executing"):
+        raise TaskStateConflictError("执行中不能更正，不能恢复到待投递")
+    old = row.status
+    now = datetime.now()
+    delivered = row.delivered_at
+    if req.status.value in {"failed", "unverified", "contacted", "messaged"}:
+        delivered = None
+    elif req.status.value == "delivered" and not delivered:
+        delivered = row.created_at
+    result = session.execute(
+        update(DeliveryRecordRow)
+        .where(
+            DeliveryRecordRow.record_id == record_id, DeliveryRecordRow.status == old
+        )
+        .values(
+            status=req.status.value,
+            status_updated_at=now,
+            delivered_at=delivered,
+            failure_reason=None,
+            idempotency_key="manual",
+        )
+    )
+    if result.rowcount != 1:
+        raise TaskStateConflictError("状态已变化，请刷新")
+    record_audit(
+        session, AuditAction.FEEDBACK, f"{record_id} {old} -> {req.status.value}"
+    )
+    session.commit()
+    return {"record_id": record_id, "status": req.status.value}

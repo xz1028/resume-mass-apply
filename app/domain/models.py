@@ -9,6 +9,12 @@ from enum import Enum
 
 
 class DeliveryStatus(str, Enum):
+    contacted = "contacted"
+    messaged = "messaged"
+    unverified = "unverified"
+    no_reply = "no_reply"
+    replied = "replied"
+    offer = "offer"
     pending = "pending"                    # 待投递
     delivered = "delivered"                # 已投递
     viewed = "viewed"                      # 已查看
@@ -151,6 +157,13 @@ class JobPosition:
     expired: bool = False
     jd_text: str | None = None
     jd_fetched_at: datetime | None = None
+    detail_url: str = ""
+    signals: dict = field(default_factory=dict)
+
+    @property
+    def key(self) -> str:
+        from app.domain.identity import position_key
+        return position_key(self.platform_id, self.position_id)
 
 
 @dataclass

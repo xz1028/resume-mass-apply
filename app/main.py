@@ -16,6 +16,7 @@ from app.api.v1 import (
     blacklist,
     browser_component,
     demo_mode,
+    decisions,
     delivery_records,
     delivery_tasks,
     platform_access,
@@ -52,6 +53,10 @@ def _ensure_position_jd_columns(conn) -> None:
     """存量库轻量迁移：job_positions 缺 JD 列则 ALTER 补列（可空，旧行零影响）。"""
     rows = conn.exec_driver_sql("PRAGMA table_info(job_positions)").fetchall()
     existing = {row[1] for row in rows}
+    if "signals" not in existing:
+        conn.exec_driver_sql("ALTER TABLE job_positions ADD COLUMN signals JSON")
+    if "detail_url" not in existing:
+        conn.exec_driver_sql("ALTER TABLE job_positions ADD COLUMN detail_url TEXT")
     if "jd_text" not in existing:
         conn.exec_driver_sql("ALTER TABLE job_positions ADD COLUMN jd_text TEXT")
     if "jd_fetched_at" not in existing:
@@ -62,11 +67,12 @@ def _init_storage() -> None:
     """建表 + 数据库层唯一默认约束（部分唯一索引）。"""
     database = get_database()
     database.create_all()
+    with database.engine.begin() as conn:
+        _ensure_position_jd_columns(conn)
     try:
         with database.engine.connect() as conn:
             conn.exec_driver_sql(DEFAULT_PARTIAL_INDEX)
             conn.exec_driver_sql(AI_ACTIVE_UNIQUE_INDEX)
-            _ensure_position_jd_columns(conn)
             conn.commit()
     except Exception:  # noqa: BLE001
         logger.warning("partial_index_skipped", index="ux_default_resume")
@@ -116,7 +122,7 @@ def create_app(*, with_scheduler: bool = True) -> FastAPI:
         if with_scheduler:
             stop_scheduler()
 
-    app = FastAPI(title="就业海投简历系统", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="就业海投简历系统", version="1.0.0", lifespan=lifespan)
 
     @app.exception_handler(AppError)
     async def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:
@@ -132,6 +138,7 @@ def create_app(*, with_scheduler: bool = True) -> FastAPI:
         positions.router,
         recommendations.router,
         delivery_tasks.router,
+        decisions.router,
         delivery_records.router,
         platforms.router,
         platform_access.router,

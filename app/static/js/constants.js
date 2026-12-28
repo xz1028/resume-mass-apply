@@ -4,6 +4,12 @@
  */
 
 const DELIVERY_STATUS_MAP = {
+  replied: { label: '已回复', tone: 'cyan' },
+  no_reply: { label: '未回复', tone: 'gray' },
+  offer: { label: '已录用', tone: 'green' },
+  contacted: { label: '已发起沟通', tone: 'cyan' },
+  messaged: { label: '已发消息', tone: 'blue' },
+  unverified: { label: '待核实', tone: 'orange' },
   pending: { label: '待投递', tone: 'gray' },
   delivered: { label: '已投递', tone: 'blue' },
   viewed: { label: '已查看', tone: 'cyan' },

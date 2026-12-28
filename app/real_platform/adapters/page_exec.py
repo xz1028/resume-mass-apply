@@ -4,17 +4,22 @@
 结果解析、幂等复核。页面结构变更时仅改 pages 配置与本模块映射。
 """
 
-import asyncio  # noqa: F401
 from datetime import datetime
+from urllib.parse import urlsplit
 
-from app.domain.models import ContactInfo, DeliveryStatus, JobIntention
+from app.real_platform.adapters.evidence import (
+    detail_link,
+    detail_url as _detail_url,
+    external_id,
+    match_status as _match_status,
+    salary_evidence,
+)
 from app.infra.logging import get_logger
 from app.platforms.spi import (
     ApplyResult,
     PlatformAuthExpiredError,
     PlatformRateLimitedError,
     PlatformUnavailableError,
-    PositionDTO,
     StatusReceipt,
 )
 from app.real_platform.browser import risk as risk_detector
@@ -45,7 +50,7 @@ def execute(adapter, page, command):
 
 # ---------- 通用工具 ----------
 
-def _first(page, group: SelectorGroup):
+def _first(page, group: SelectorGroup, adapter=None):
     """多候选选择器依次尝试，返回首个命中元素或 None（失败记录 parse_stage）。"""
 
     def attempt(selector: str):
@@ -58,7 +63,7 @@ def _first(page, group: SelectorGroup):
             return None
 
     report = try_locate(group, attempt)
-    if not report.ok and group.parse_stage:
+    if not report.ok and group.parse_stage and adapter is not None:
         # 关键定位组失败 → 页面结构变更特征
         risk_detector.raise_for_parse_failure(adapter.platform_id, adapter._session_factory(), report.parse_stage)
     return None if not report.ok else page.locator(group.candidates[report.success_index]).first
@@ -113,285 +118,334 @@ def _ensure_login(adapter, page) -> None:
 
 # ---------- 拉取 ----------
 
+def _card_value(card, selectors, attribute=None) -> str:
+    for selector in selectors:
+        matches = card.locator(selector)
+        if matches.count() == 0:
+            continue
+        el = matches.first
+        value = el.get_attribute(attribute) if attribute else _text(el)
+        if value:
+            return value.strip()
+    return ""
+
+
+def _card_signals(card, pages, salary_text):
+    low, high, signals = salary_evidence(salary_text)
+    tags = {
+        _text(tag)
+        for selector in pages.CARD_TAG_SELECTORS
+        for tag in card.locator(selector).all()
+    }
+
+    def tagged(yes, no):
+        if bool(tags & yes) == bool(tags & no):
+            return None
+        return bool(tags & yes)
+
+    signals.update(
+        source=pages.PLATFORM_ID,
+        recruiter_activity=_card_value(card, pages.CARD_ACTIVITY_SELECTORS),
+        published_at=_card_value(card, pages.CARD_PUBLISH_SELECTORS),
+        is_headhunter=tagged({"猎头", "猎头职位", "猎头招聘"}, {"非猎头", "企业直招"}),
+        is_outsourcing=tagged({"外包", "外包职位", "项目外包"}, {"非外包"}),
+    )
+    return low, high, signals
+
+
 def _execute_fetch(adapter, page, command):
     pages = adapter.pages
-    intent: JobIntention = command.payload["intent"]
     page.goto(command.payload["search_url"], timeout=45000)
     page.wait_for_load_state("networkidle", timeout=30000)
     _check_page_signals(adapter, page)
     _ensure_login(adapter, page)
-
-    container = _first(page, SelectorGroup("result_container", pages.RESULT_CONTAINER_SELECTORS, parse_stage="result_container"))
+    container = _first(
+        page, SelectorGroup("result_container", pages.RESULT_CONTAINER_SELECTORS,
+                            parse_stage="result_container"), adapter
+    )
     if container is None:
         return []
 
     cards = []
     for selector in pages.CARD_SELECTORS:
-        try:
-            found = container.locator(selector)
-            if found.count() > 0:
-                cards = list(found.all())
-                break
-        except Exception:  # noqa: BLE001
-            continue
+        found = container.locator(selector)
+        if found.count() > 0:
+            cards = found.all()
+            break
     positions: list[dict] = []
     expire = adapter.derive_expire(PUBLISH_DAYS_DEFAULT)
     for card in cards[:50]:
         try:
-            title_el = card.locator(pages.CARD_TITLE_SELECTORS[0]).first
-            title = _text(title_el)
-            company = _text(card.locator(pages.CARD_COMPANY_SELECTORS[0]).first)
-            salary_text = _text(card.locator(pages.CARD_SALARY_SELECTORS[0]).first)
-            city_text = _text(card.locator(pages.CARD_CITY_SELECTORS[0]).first)
-            link_el = card.locator(pages.CARD_LINK_SELECTORS[0]).first
-            href = link_el.get_attribute("href") or ""
-            position_id = href.strip("/").split("/")[-1].split("?")[0] if href else ""
-            smin, smax = _parse_salary(salary_text)
-            positions.append(
-                {
-                    "position_id": position_id,
-                    "platform_id": adapter.platform_id,
-                    "title": title,
-                    "company": company,
-                    "city": city_text.split("·")[0] if city_text else "",
-                    "salary_min": smin,
-                    "salary_max": smax,
-                    "industry": intent.industry or "",
-                    "experience_req": "",
-                    "publish_expire_at": expire,
-                }
-            )
-        except Exception:  # noqa: BLE001
+            href = _card_value(card, pages.CARD_LINK_SELECTORS, "href")
+            position_id, url = detail_link(pages, href)
+            salary = _card_value(card, pages.CARD_SALARY_SELECTORS)
+            low, high, signals = _card_signals(card, pages, salary)
+            positions.append({
+                "position_id": position_id,
+                "platform_id": adapter.platform_id,
+                "title": _card_value(card, pages.CARD_TITLE_SELECTORS),
+                "company": _card_value(card, pages.CARD_COMPANY_SELECTORS),
+                "city": _card_value(card, pages.CARD_CITY_SELECTORS).split("·")[0].strip(),
+                "salary_min": low,
+                "salary_max": high,
+                "industry": _card_value(card, pages.CARD_INDUSTRY_SELECTORS),
+                "experience_req": _card_value(card, pages.CARD_EXPERIENCE_SELECTORS),
+                "publish_expire_at": expire,
+                "detail_url": url,
+                "signals": signals,
+            })
+        except Exception:  # 单张卡片缺失或格式变动不影响其他职位
             logger.debug("card_parse_skip", platform_id=adapter.platform_id)
-            continue
     return positions
 
 
 def _parse_salary(text: str) -> tuple[int | None, int | None]:
-    import re
-
-    if not text:
-        return None, None
-    m = re.search(r"(\d+(?:\.\d+)?)\s*[-kK]\s*(\d+(?:\.\d+)?)", text)
-    if m:
-        return int(float(m.group(1)) * 1000), int(float(m.group(2)) * 1000)
-    m = re.search(r"(\d+(?:\.\d+)?)\s*[kK]", text)
-    if m:
-        v = int(float(m.group(1)) * 1000)
-        return v, None
-    return None, None
+    return salary_evidence(text)[:2]
 
 
 # ---------- 投递 ----------
 
-def _execute_submit(adapter, page, command):
-    pages = adapter.pages
-    position: PositionDTO = command.payload["position"]
-    resume_file = command.payload["resume_file"]
-    contact: ContactInfo = command.payload["contact"]
-
-    detail_url = getattr(pages, "DETAIL_URL_PATTERN", "") and _detail_url(adapter, position)
-    page.goto(detail_url, timeout=45000)
+def _open_detail(adapter, page, position):
+    url = _detail_url(adapter, position)
+    page.goto(url, timeout=45000)
     page.wait_for_load_state("networkidle", timeout=30000)
     _check_page_signals(adapter, page)
     _ensure_login(adapter, page)
+    _require_target(adapter, page, position)
 
-    # 幂等复核：已投递信号 → 返回成功带既有引用（禁止重复投递）
-    for selector in pages.ALREADY_APPLIED_SELECTORS:
-        try:
-            if page.locator(selector).count() > 0:
-                return ApplyResult(
-                    success=True,
-                    platform_record_ref=pages.receipt_ref(position.position_id),
-                    failure_reason=None,
-                    receipt_time=datetime.now(),
-                )
-        except Exception:  # noqa: BLE001
-            continue
-    body_text = ""
+
+def _require_target(adapter, page, position):
+    current_id, _ = detail_link(adapter.pages, page.url)
+    if current_id != external_id(position.position_id):
+        raise PlatformUnavailableError("跳转后的职位与目标编号不符，已停止操作")
+
+
+def _unique(scope, selectors, *, visible=True):
+    """动作与回执必须唯一。不能用第一张相邻卡片或不可见模板兜底。"""
+    for selector in selectors:
+        elements = scope.locator(selector)
+        count = elements.count()
+        if count > 1:
+            return None
+        if count == 1 and (not visible or elements.first.is_visible()):
+            return elements.first
+    return None
+
+
+def _outcome(pages, position, outcome: str, reason=None) -> ApplyResult:
+    return ApplyResult(
+        success=outcome in {"contacted", "messaged", "delivered"},
+        platform_record_ref=pages.receipt_ref(position.position_id),
+        receipt_time=datetime.now(),
+        outcome=outcome,
+        failure_reason=reason,
+    )
+
+
+def _uncertain(pages, position):
+    return _outcome(pages, position, "unverified", "缺少该职位的明确回执，请在平台核实后再操作")
+
+
+def _belongs_to(node, job_id):
+    # 详情页上的独立区域可能携带另一条记录的标记，冲突时不使用。
+    return node is not None and all(
+        node.get_attribute(attr) in (None, job_id)
+        for attr in ("data-job-id", "data-position-id")
+    )
+
+
+def _detail_area(page, pages, position):
+    job_id = external_id(position.position_id)
+    area = _unique(page, [
+        f"[data-job-id='{job_id}']",
+        f"[data-position-id='{job_id}']",
+        *pages.DETAIL_ACTION_SELECTORS,
+    ])
+    return area if _belongs_to(area, job_id) else None
+
+
+def _existing_result(adapter, page, position):
+    pages = adapter.pages
+    _require_target(adapter, page, position)
+    area = _detail_area(page, pages, position)
+    if not area:
+        return None
+    boss = pages.PLATFORM_ID == "boss_zhipin"
+    buttons = pages.CHAT_BUTTON_SELECTORS if boss else pages.APPLY_BUTTON_SELECTORS
+    for selector in [*pages.ALREADY_APPLIED_SELECTORS, *buttons, ".apply-status"]:
+        signal = _unique(area, [selector])
+        if _belongs_to(signal, external_id(position.position_id)) and _text(signal) in pages.ALREADY_APPLIED_TEXTS:
+            return _outcome(pages, position, "contacted" if boss else "delivered")
+    return None
+
+
+def _execute_submit(adapter, page, command):
+    pages = adapter.pages
+    position = command.payload["position"]
+    _open_detail(adapter, page, position)
+    existing = _existing_result(adapter, page, position)
+    if existing:
+        return existing
+    area = _detail_area(page, pages, position)
+    if not area:
+        return ApplyResult(False, failure_reason="未定位到目标职位操作区域")
+    if any(mark in _text(area) for mark in ("职位已关闭", "已停止招聘", "职位已下线", "该职位已失效")):
+        return ApplyResult(False, failure_reason="职位已关闭")
+
+    timeout = getattr(command, "timed_out", None)
+    if timeout and timeout.is_set():
+        return _uncertain(pages, position)
+    # 从首次点击起任何超时都可能是请求已被受理，禁止再走投递重试链路。
     try:
-        body_text = page.locator("body").inner_text()[:1000]
-    except Exception:  # noqa: BLE001
-        pass
-    if any(mark in body_text for mark in pages.ALREADY_APPLIED_TEXTS):
-        return ApplyResult(
-            success=True,
-            platform_record_ref=pages.receipt_ref(position.position_id),
-            failure_reason=None,
-            receipt_time=datetime.now(),
-        )
-
-    # 投递前置复核：职位在招状态（已关闭 → success=False 不重试）
-    if _position_closed(page, body_text):
-        return ApplyResult(
-            success=False,
-            platform_record_ref=None,
-            failure_reason="职位已关闭",
-            receipt_time=datetime.now(),
-        )
-
-    # 平台差异链路
-    flow = command.payload.get("apply_flow", "")
-    if flow == "boss_chat":
-        return _apply_boss_chat(adapter, page, position, command.payload.get("greeting"))
-    if flow == "zhilian_apply":
-        return _apply_zhilian(adapter, page, position, resume_file)
-    return _apply_job51(adapter, page, position)
+        if pages.PLATFORM_ID == "boss_zhipin":
+            return _apply_boss_chat(adapter, page, position, command.payload.get("greeting"), timeout)
+        if pages.PLATFORM_ID == "zhilian":
+            return _apply_zhilian(adapter, page, position, command.payload["resume_file"], timeout)
+        if pages.PLATFORM_ID == "job51":
+            return _apply_job51(adapter, page, position, timeout)
+        return ApplyResult(False, failure_reason="未知投递平台")
+    except Exception as exc:
+        logger.warning("submit_needs_review", platform_id=pages.PLATFORM_ID, error=type(exc).__name__)
+        return _uncertain(pages, position)
 
 
-def _detail_url(adapter, position: PositionDTO) -> str:
-    pages = adapter.pages
-    if hasattr(pages, "DETAIL_URL_PATTERN"):
-        return pages.DETAIL_URL_PATTERN + position.position_id + ".html"
-    raise PlatformUnavailableError("详情页 URL 模式缺失")
-
-
-def _position_closed(page, body_text: str) -> bool:
-    closed_marks = ("职位已关闭", "已停止招聘", "职位已下线", "该职位已失效")
-    return any(mark in body_text for mark in closed_marks)
-
-
-def _apply_boss_chat(adapter, page, position, greeting: str | None):
-    pages = adapter.pages
-    chat_btn = _first(page, SelectorGroup("chat_btn", pages.CHAT_BUTTON_SELECTORS))
-    if chat_btn is None:
-        raise PlatformUnavailableError("沟通按钮定位失败，页面结构可能已变更")
-    chat_btn.click()
-    page.wait_for_timeout(2000)
+def _after_click(adapter, page, position, timeout):
+    page.wait_for_timeout(1500)
     _check_page_signals(adapter, page)
-    greeting = greeting or (
-        f"您好，我对贵公司「{position.title}」职位很感兴趣，"
-        "具备相应技能与经验，期待进一步沟通，我的简历已随消息附上，感谢查阅！"
-    )
-    for selector in pages.GREETING_SEND_SELECTORS:
-        try:
-            box = page.locator(selector)
-            if box.count() > 0:
-                box.first.fill(greeting)
-                break
-        except Exception:  # noqa: BLE001
-            continue
-    for selector in pages.GREETING_SEND_BUTTON_SELECTORS:
-        try:
-            btn = page.locator(selector)
-            if btn.count() > 0:
-                btn.first.click()
-                break
-        except Exception:  # noqa: BLE001
-            continue
-    page.wait_for_timeout(1500)
-    return ApplyResult(
-        success=True,
-        platform_record_ref=pages.receipt_ref(position.position_id),
-        receipt_time=datetime.now(),
+    if timeout and timeout.is_set():
+        raise TimeoutError
+    _require_target(adapter, page, position)
+
+
+def _sent_count(chat, pages, greeting):
+    return sum(
+        message.is_visible() and _text(message) == greeting
+        for message in chat.locator(", ".join(pages.SENT_MESSAGE_SELECTORS)).all()
     )
 
 
-def _apply_zhilian(adapter, page, position, resume_file):
+def _apply_boss_chat(adapter, page, position, greeting: str | None, timeout=None):
     pages = adapter.pages
-    apply_btn = _first(page, SelectorGroup("apply_btn", pages.APPLY_BUTTON_SELECTORS))
-    if apply_btn is None:
-        raise PlatformUnavailableError("申请按钮定位失败，页面结构可能已变更")
-    apply_btn.click()
-    page.wait_for_timeout(1500)
-    # 附件简历真实上传（EncryptedResumeRef.content 经平台上传控件发送）
-    for selector in pages.RESUME_UPLOAD_SELECTORS:
-        try:
-            upload = page.locator(selector)
-            if upload.count() > 0:
-                upload.first.set_input_files(
-                    {"name": f"resume.{resume_file.format}", "mimeType": "application/pdf", "buffer": resume_file.content}
-                )
-                break
-        except Exception:  # noqa: BLE001
-            continue
-    for selector in pages.APPLY_CONFIRM_SELECTORS:
-        try:
-            confirm = page.locator(selector)
-            if confirm.count() > 0 and confirm.first.is_enabled():
-                confirm.first.click()
-                break
-        except Exception:  # noqa: BLE001
-            continue
-    page.wait_for_timeout(2000)
-    return ApplyResult(
-        success=True,
-        platform_record_ref=pages.receipt_ref(position.position_id),
-        receipt_time=datetime.now(),
-    )
+    area = _detail_area(page, pages, position)
+    chat_btn = _unique(area, pages.CHAT_BUTTON_SELECTORS) if area else None
+    job_id = external_id(position.position_id)
+    if not _belongs_to(chat_btn, job_id) or not chat_btn.is_enabled():
+        return ApplyResult(False, failure_reason="未定位到可用的沟通按钮")
+    chat_btn.click()
+    _after_click(adapter, page, position, timeout)
+    # 仅在目标详情页内的聊天框操作。跳到无法确认归属的会话时留待人工核实。
+    chat = _unique(page, pages.CHAT_PANEL_SELECTORS)
+    if not _belongs_to(chat, job_id):
+        return _existing_result(adapter, page, position) or _uncertain(pages, position)
+    greeting = greeting or f"您好，我对贵公司「{position.title}」职位很感兴趣，期待进一步沟通！"
+    box = _unique(chat, pages.GREETING_SEND_SELECTORS)
+    send = _unique(chat, pages.GREETING_SEND_BUTTON_SELECTORS)
+    if not _belongs_to(box, job_id) or not _belongs_to(send, job_id):
+        return _existing_result(adapter, page, position) or _uncertain(pages, position)
+    if _belongs_to(chat, job_id) and _sent_count(chat, pages, greeting):
+        return _outcome(pages, position, "messaged")
+    box.fill(greeting)
+    if not _belongs_to(chat, job_id) or not send.is_enabled() or (timeout and timeout.is_set()):
+        return _uncertain(pages, position)
+    _require_target(adapter, page, position)
+    send.click()
+    _after_click(adapter, page, position, timeout)
+    if _belongs_to(chat, job_id) and _sent_count(chat, pages, greeting):
+        return _outcome(pages, position, "messaged")
+    return _uncertain(pages, position)
 
 
-def _apply_job51(adapter, page, position):
+def _apply_zhilian(adapter, page, position, resume_file, timeout=None):
+    return _apply_form(adapter, page, position, resume_file, timeout)
+
+
+def _apply_job51(adapter, page, position, timeout=None):
+    return _apply_form(adapter, page, position, None, timeout)
+
+
+def _apply_form(adapter, page, position, resume_file, timeout):
     pages = adapter.pages
-    apply_btn = _first(page, SelectorGroup("apply_btn", pages.APPLY_BUTTON_SELECTORS))
-    if apply_btn is None:
-        raise PlatformUnavailableError("申请按钮定位失败，页面结构可能已变更")
+    area = _detail_area(page, pages, position)
+    apply_btn = _unique(area, pages.APPLY_BUTTON_SELECTORS) if area else None
+    job_id = external_id(position.position_id)
+    if not _belongs_to(apply_btn, job_id) or not apply_btn.is_enabled():
+        return ApplyResult(False, failure_reason="未定位到可用的申请按钮")
     apply_btn.click()
-    page.wait_for_timeout(1500)
-    for dialog_sel in pages.APPLY_CONFIRM_DIALOG_SELECTORS:
-        try:
-            dialog = page.locator(dialog_sel)
-            if dialog.count() > 0:
-                for btn_sel in pages.APPLY_CONFIRM_BUTTON_SELECTORS:
-                    btn = dialog.locator(btn_sel)
-                    if btn.count() > 0:
-                        btn.first.click()
-                        break
-                break
-        except Exception:  # noqa: BLE001
-            continue
-    page.wait_for_timeout(2000)
-    return ApplyResult(
-        success=True,
-        platform_record_ref=pages.receipt_ref(position.position_id),
-        receipt_time=datetime.now(),
-    )
+    _after_click(adapter, page, position, timeout)
+    existing = _existing_result(adapter, page, position)
+    if existing:
+        return existing
+    dialog = _unique(page, pages.APPLY_CONFIRM_DIALOG_SELECTORS)
+    if not _belongs_to(dialog, job_id):
+        return _uncertain(pages, position)
+    if pages.PLATFORM_ID == "zhilian":
+        upload = _unique(dialog, pages.RESUME_UPLOAD_SELECTORS, visible=False)
+        mime = {
+            "pdf": "application/pdf",
+            "doc": "application/msword",
+            "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        }
+        if (not _belongs_to(upload, job_id) or not resume_file or not resume_file.content
+                or resume_file.format not in mime or (timeout and timeout.is_set())):
+            return _uncertain(pages, position)
+        _require_target(adapter, page, position)
+        upload.set_input_files({
+            "name": f"resume.{resume_file.format}", "mimeType": mime[resume_file.format],
+            "buffer": resume_file.content,
+        })
+        _after_click(adapter, page, position, timeout)
+    confirm = _unique(dialog, pages.APPLY_CONFIRM_BUTTON_SELECTORS)
+    if (not _belongs_to(dialog, job_id) or not _belongs_to(confirm, job_id)
+            or not confirm.is_enabled() or (timeout and timeout.is_set())):
+        return _uncertain(pages, position)
+    _require_target(adapter, page, position)
+    confirm.click()
+    _after_click(adapter, page, position, timeout)
+    return _existing_result(adapter, page, position) or _uncertain(pages, position)
 
 
 # ---------- 状态查询 ----------
 
 def _execute_status(adapter, page, command):
     pages = adapter.pages
-    record_refs = command.payload["record_refs"]
     status_map = command.payload["status_map"]
     page.goto(command.payload["status_url"], timeout=45000)
     page.wait_for_load_state("networkidle", timeout=30000)
     _check_page_signals(adapter, page)
     _ensure_login(adapter, page)
-
-    body_text = ""
-    try:
-        body_text = page.locator("body").inner_text()[:5000]
-    except Exception:  # noqa: BLE001
-        pass
+    expected = urlsplit(command.payload["status_url"])
+    current = urlsplit(page.url)
+    if (current.scheme, current.netloc, current.path) != (expected.scheme, expected.netloc, expected.path):
+        return []
+    # 结构化列表按属性和状态标签配对。纯文本只认同一行的完整编号和唯一状态。
+    rows = page.locator("[data-job-id], [data-position-id]").all()
+    lines = []
+    for row in rows:
+        if not row.is_visible():
+            continue
+        job_id = row.get_attribute("data-job-id") or row.get_attribute("data-position-id")
+        status = _unique(row, pages.STATUS_SELECTORS)
+        if not job_id or not _belongs_to(row, job_id) or not _belongs_to(status, job_id):
+            continue
+        if _text(status) in status_map:
+            lines.append(f"{job_id} {_text(status)}")
+    body = "\n".join(lines) if rows else _text(page.locator("body"))
     receipts = []
-    seq = 0
     now = datetime.now()
-    for ref in record_refs:
-        raw_id = ref.platform_record_ref.split(":", 1)[-1] if ":" in ref.platform_record_ref else ref.platform_record_ref
-        new_status = _match_status(body_text, raw_id, status_map)
+    for ref in command.payload["record_refs"]:
+        key = ref.platform_record_ref
+        if not key or not key.startswith(pages.receipt_ref("")):
+            continue
+        raw_id = external_id(key.split(":", 1)[1])
+        new_status = _match_status(body, raw_id, status_map)
         if new_status is not None:
-            seq += 1
-            receipts.append(
-                StatusReceipt(
-                    record_ref=ref.platform_record_ref,
-                    new_status=new_status,
-                    receipt_time=now,
-                    receipt_seq=seq,
-                )
-            )
+            receipts.append(StatusReceipt(
+                record_ref=key,
+                new_status=new_status,
+                receipt_time=now,
+                receipt_seq=len(receipts) + 1,
+            ))
     return receipts
-
-
-def _match_status(body_text: str, raw_id: str, status_map: dict) -> DeliveryStatus | None:
-    window = body_text
-    if raw_id and raw_id in window:
-        idx = window.find(raw_id)
-        window = window[max(0, idx - 100) : idx + 300]
-    for label, status in status_map.items():
-        if label in window:
-            return status
-    return None
 
 
 # ---------- 授权校验 ----------
@@ -459,15 +513,12 @@ def _execute_fetch_jd(adapter, page, command):
     position = command.payload.get("position")
     if position is None:
         raise PlatformUnavailableError("fetch_jd 命令缺少职位参数")
-    detail_url = _detail_url(adapter, position)
-    page.goto(detail_url, timeout=45000)
-    page.wait_for_load_state("networkidle", timeout=30000)
-    _check_page_signals(adapter, page)
-    _ensure_login(adapter, page)
+    _open_detail(adapter, page, position)
 
     container = _first(
         page,
         SelectorGroup("detail_container", pages.DETAIL_CONTAINER_SELECTORS, parse_stage="detail_container"),
+        adapter,
     )
     if container is None:
         raise PlatformUnavailableError("职位详情容器定位失败，页面结构可能已变更")

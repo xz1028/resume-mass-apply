@@ -7,6 +7,10 @@ PLATFORM_NAME = "前程无忧"
 
 LOGIN_URL = "https://login.51job.com/login.php"
 SEARCH_URL_TEMPLATE = "https://we.51job.com/pc/search?searchType=advance&jobArea={area_code}&keyword={keyword}"
+DETAIL_URL_PATTERN = "https://jobs.51job.com/"
+DETAIL_HOSTS = {"jobs.51job.com"}
+DETAIL_PATH = r"/(?:[A-Za-z0-9_-]+/)?([A-Za-z0-9_-]+)\.html?"
+DETAIL_SUFFIX = ".html"
 MY_APPLICATION_URL = "https://my.51job.com/my/apply.php"
 
 AREA_CODE_MAP = {
@@ -32,6 +36,11 @@ CARD_COMPANY_SELECTORS = [".cname a", ".company-name", ".job_cmp"]
 CARD_SALARY_SELECTORS = [".money", ".salary", ".job_salary"]
 CARD_CITY_SELECTORS = [".info span", ".job-area", ".workplace"]
 CARD_LINK_SELECTORS = [".jobname a", "a.t", ".job-title a"]
+CARD_EXPERIENCE_SELECTORS = [".job-experience", ".work-years", ".job_exp"]
+CARD_INDUSTRY_SELECTORS = [".company-industry", ".company_type"]
+CARD_ACTIVITY_SELECTORS = [".recruiter-activity", ".hr-active-time"]
+CARD_PUBLISH_SELECTORS = [".publish-time", ".job_time"]
+CARD_TAG_SELECTORS = [".job-tag", ".company-tag", ".job-label"]
 
 DETAIL_CONTAINER_SELECTORS = [".job_detail", ".cn_detail", ".job-intro"]
 DETAIL_PUBLISH_TIME_SELECTORS = [".time", ".publish-time"]
@@ -41,8 +50,11 @@ APPLY_BUTTON_SELECTORS = [".job_apply", "a[ka='job_apply']", ".btn-apply"]
 APPLY_CONFIRM_DIALOG_SELECTORS = [".dialog-body", ".confirm-dialog", "#apply-confirm"]
 APPLY_CONFIRM_BUTTON_SELECTORS = [".dialog-ok", ".btn-confirm", ".p_btn"]
 
+DETAIL_ACTION_SELECTORS = [".job-header", ".tCompany_main .tHeader"]
+STATUS_SELECTORS = [".apply-status", ".delivery-status", ".status"]
+
 ALREADY_APPLIED_SELECTORS = [".job_apply.disabled", ".applied"]
-ALREADY_APPLIED_TEXTS = ["已申请", "已投递", "申请成功", "已发送"]
+ALREADY_APPLIED_TEXTS = ["已申请", "已投递", "申请成功"]
 
 CAPTCHA_URL_HINTS = ["verify", "captcha", "checkcode"]
 CAPTCHA_CONTAINER_SELECTORS = [".captcha-img", "#checkcode", ".verify-panel"]

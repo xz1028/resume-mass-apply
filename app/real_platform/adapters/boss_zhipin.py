@@ -1,7 +1,4 @@
-"""BOSS直聘适配器：沟通制投递链路（立即沟通→聊天发送招呼=投递完成）。
-
-EncryptedResumeRef 仅用于日志记录不发送（沟通制无附件动作）。
-"""
+"""BOSS直聘适配器只发起沟通或发送招呼，不发送附件。"""
 
 from app.real_platform.adapters.base import RealPlatformAdapterBase
 from app.real_platform.pages import boss as pages

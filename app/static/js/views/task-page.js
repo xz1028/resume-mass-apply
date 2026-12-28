@@ -30,7 +30,7 @@ const TaskPage = {
       if (pendingChecklist.value) {
         confirmView.value = pendingChecklist.value;
         pendingChecklist.value = null;
-        prepareGreetingsForTask();
+        loadPreview();
       }
     }
 
@@ -42,7 +42,18 @@ const TaskPage = {
     const editDraft = ref('');
     let greetingsTimer = null;
 
+    async function loadPreview() {
+      stopGreetingsPolling();
+      Object.assign(greetingsState,{items:[],phase:'loading',allReady:false,message:''});
+      try {
+        const result=await getGreetings(confirmView.value.task.task_id);
+        greetingsState.items=result.items||[];
+        greetingsState.allReady=true;
+        greetingsState.phase='ready';
+      } catch(e) { greetingsState.message='预览失败，请刷新清单'; greetingsState.phase='error'; }
+    }
     async function prepareGreetingsForTask() {
+      if (!window.confirm('按当前 AI 隐私设置发送所选简历与岗位文本，生成招呼语可能产生费用。继续？')) return;
       if (!confirmView.value) return;
       greetingsState.phase = 'loading';
       greetingsState.allReady = false;
@@ -67,6 +78,7 @@ const TaskPage = {
           const data = await getGreetings(confirmView.value.task.task_id);
           greetingsState.items = data.items || [];
           greetingsState.allReady = !!data.all_ready;
+          greetingsState.message = data.degrade_message || '';
           greetingsState.status = data.status || '';
           if (greetingsState.allReady) {
             greetingsState.phase = 'ready';
@@ -125,7 +137,11 @@ const TaskPage = {
       return { label: GREETING_SOURCE_LABEL[source] || source, tone };
     }
 
-    function cancelChecklist() {
+    async function cancelChecklist() {
+      if(confirmView.value) {
+        try { await cancelDeliveryTask(confirmView.value.task.task_id); }
+        catch(e) {showToast(e.message,'failure');}
+      }
       stopGreetingsPolling();
       confirmView.value = null;
     }
@@ -136,6 +152,7 @@ const TaskPage = {
       confirming.value = true;
       try {
         await confirmDeliveryTask(confirmView.value.task.task_id);
+        addTaskId(confirmView.value.task.task_id);
         showToast('投递任务已确认，开始执行');
         stopGreetingsPolling();
         confirmView.value = null;
@@ -143,7 +160,7 @@ const TaskPage = {
         startPolling();
       } catch (e) {
         if (e && e.code === 40903) {
-          showToast('任务状态已变化，请刷新后查看（错误码 40903）', 'failure');
+          showToast(e.message || '任务状态已变化，请重新预览', 'failure');
           await refreshTasks();
         } else {
           showToast(errorText(e), 'failure');
@@ -178,6 +195,7 @@ const TaskPage = {
       try {
         const result = await createDeliveryTask({ filter_condition: fc });
         confirmView.value = result;
+        loadPreview();
       } catch (e) {
         if (e && e.code === 40401) {
           showToast('请先上传简历（错误码 40401）', 'failure');
@@ -271,7 +289,7 @@ const TaskPage = {
         showToast('任务已取消，已成功投递 ' + result.delivered + ' 个，剩余 ' + result.remaining + ' 个未投递');
       } catch (e) {
         if (e && e.code === 40903) {
-          showToast('任务状态已变化，请刷新后查看（错误码 40903）', 'failure');
+          showToast(e.message || '任务状态已变化，请重新预览', 'failure');
         } else {
           showToast(errorText(e), 'failure');
         }
@@ -318,7 +336,7 @@ const TaskPage = {
     return {
       confirmView, confirming, confirmModal, platformDistText, expiredPlatforms,
       cancelChecklist, confirmTask,
-      greetingsState, greetingOf, openEditGreeting, saveEditGreeting,
+      prepareGreetingsForTask, loadPreview, greetingsState, greetingOf, openEditGreeting, saveEditGreeting,
       editTarget, editDraft, greetingSourceBadge,
       circleForm, circling, startCircleApply,
       tasksState, pollError, refreshTasks,
@@ -362,7 +380,14 @@ const TaskPage = {
           </table>
         </div>
 
-        <!-- AI 招呼语预览与编辑 -->
+        <div v-for="t in confirmView.checklist.targets" :key="t.position_id" class="review-target">
+          <strong>{{t.title}}</strong><span>{{t.company}} · {{t.city}} · {{t.platform_id}}</span>
+          <span v-if="t.platform_id==='boss_zhipin'">仅沟通，不发送附件</span>
+          <span v-if="t.platform_id==='mock_platform'">模拟投递</span>
+        </div>
+        <button v-if="greetingsState.items.length" class="btn btn-sm" :disabled="!greetingsState.allReady" @click="prepareGreetingsForTask">用当前模型生成招呼语</button>
+        <p v-if="greetingsState.message" class="muted">{{greetingsState.message}}</p>
+        <button v-if="greetingsState.phase==='error'" class="btn" @click="loadPreview">重试预览</button>
         <div v-if="greetingsState.items.length || greetingsState.phase === 'loading'" style="margin-top:16px">
           <div class="row" style="margin-bottom:10px">
             <span class="card-title" style="margin:0;font-size:15px">打招呼消息（BOSS直聘/模拟平台职位）</span>
@@ -372,6 +397,7 @@ const TaskPage = {
           <div v-for="g in greetingsState.items" :key="g.position_id" class="platform-card" style="align-items:flex-start">
             <div style="flex:1;min-width:0">
               <div class="row" style="margin-bottom:6px">
+                <b>{{confirmView.checklist.targets.find(t=>t.position_id===g.position_id)?.title}}</b>
                 <span :class="['badge', greetingSourceBadge(g.source).tone]">{{ greetingSourceBadge(g.source).label }}</span>
               </div>
               <p class="muted" style="white-space:pre-wrap">{{ g.text }}</p>
@@ -380,11 +406,11 @@ const TaskPage = {
           </div>
         </div>
         <div class="row" style="margin-top:16px">
-          <button class="btn btn-primary" :disabled="confirming" @click="confirmModal = true">
+          <button class="btn btn-primary" :disabled="confirming || !greetingsState.allReady" @click="confirmModal = true">
             {{ confirming ? '确认中…' : '确认投递' }}
           </button>
           <button class="btn" @click="cancelChecklist">取消</button>
-          <span v-if="!greetingsState.allReady && greetingsState.items.length" class="muted">招呼语生成中，可不等待直接确认（未就绪职位发送固定模板）</span>
+          <span v-if="!greetingsState.allReady && greetingsState.items.length" class="muted">请等待招呼语生成完成后核对</span>
           <span v-else class="muted">确认后才开始执行投递；取消不会产生任何投递记录</span>
         </div>
       </div>

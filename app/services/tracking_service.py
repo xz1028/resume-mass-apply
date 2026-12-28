@@ -9,6 +9,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from app.config import DEFAULT_USER_ID
+from app.domain.identity import position_key
 from app.domain.models import AuthStatus, DeliveryStatus
 from app.domain.state_machine import IllegalTransitionError, transition
 from app.infra.logging import get_logger
@@ -129,7 +130,7 @@ class TrackingService:
         occurred_at: datetime,
     ) -> None:
         """关键状态通知：内容包含公司名与职位名；失败入队暂存。"""
-        position = PositionRepository(self._session).get(record.position_id)
+        position = PositionRepository(self._session).get(position_key(record.platform_id, record.position_id))
         event = TrackingEvent(
             record_id=record.record_id,
             user_id=user_id,

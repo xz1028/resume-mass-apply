@@ -30,6 +30,7 @@ class FilterConditionDTO(BaseModel):
 
 
 class CreateTaskRequest(BaseModel):
+    resume_id: str | None = None
     position_ids: list[str] | None = None
     filter_condition: FilterConditionDTO | None = None
 
@@ -44,6 +45,7 @@ class ChecklistDTO(BaseModel):
     position_count: int
     platform_distribution: dict[str, int]
     resume_name: str
+    targets: list[dict]
     rejected: list[RejectedItemDTO]
 
 
@@ -94,7 +96,7 @@ def create_delivery_task(
     svc: DeliveryService = Depends(get_delivery_service),
 ) -> CreateTaskResponse:
     filter_condition = req.filter_condition.model_dump() if req.filter_condition else None
-    result = svc.create_task(user_id, position_ids=req.position_ids, filter_condition=filter_condition)
+    result = svc.create_task(user_id, position_ids=req.position_ids, filter_condition=filter_condition,resume_id=req.resume_id)
     task = result["task"]
     checklist = result["checklist"]
     return CreateTaskResponse(
@@ -103,6 +105,7 @@ def create_delivery_task(
             position_count=checklist["position_count"],
             platform_distribution=checklist["platform_distribution"],
             resume_name=checklist["resume_name"],
+            targets=checklist["targets"],
             rejected=[RejectedItemDTO(**r) for r in checklist["rejected"]],
         ),
     )

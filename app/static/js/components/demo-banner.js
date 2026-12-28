@@ -1,4 +1,4 @@
-/** 演示模式横幅（tasks 2.7）：active 时固定定位叠加展示"演示数据"标识 + 退出入口。
+/** 演示模式横幅（tasks 2.7）：active 时随页面展示"演示数据"标识 + 退出入口。
  * 独立 DOM 注入，不修改既有 5 页面 views 文件与字段语义；退出复用 Modal 二次确认。 */
 
 const DemoBanner = {
@@ -15,7 +15,7 @@ const DemoBanner = {
   },
   computed: {
     bannerText() {
-      return '当前为演示模式：数据为虚构演示数据（' + this.summary.positions + ' 个职位 / ' + this.summary.records + ' 条投递记录），仅用于体验软件功能';
+      return '示例数据仅供体验，请在退出后再使用真实简历。';
     },
   },
   async mounted() {
@@ -45,15 +45,15 @@ const DemoBanner = {
     },
   },
   template: `
-    <div v-if="active && !dismissed" style="position:fixed;top:0;left:0;right:0;z-index:250;
-      background:#4338ca;color:#fff;display:flex;align-items:center;gap:12px;
+    <div v-if="active && !dismissed" style="position:relative;
+      background:#16475e;color:#fff;display:flex;align-items:center;gap:12px;
       padding:8px 20px;font-size:13px;flex-wrap:wrap">
       <span style="font-weight:600">演示模式</span>
       <span style="opacity:.9">{{ bannerText }}</span>
       <span style="flex:1"></span>
       <button class="btn btn-sm" style="background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.4);color:#fff"
         @click="dismissed = true" title="本次会话隐藏横幅">隐藏</button>
-      <button class="btn btn-sm" style="background:#fff;color:#4338ca;border-color:#fff"
+      <button class="btn btn-sm" style="background:#fff;color:#16475e;border-color:#fff"
         :disabled="resetting" @click="askExit">{{ resetting ? '清除中…' : '退出演示模式' }}</button>
     </div>
     <modal

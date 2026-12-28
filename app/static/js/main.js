@@ -87,6 +87,7 @@ async function boot() {
 }
 
 registerRoutes([
+  { path: '#/decisions', view: DecisionPage },
   { path: '#/resumes', view: ResumePage },
   { path: '#/positions', view: PositionPage },
   { path: '#/tasks', view: TaskPage },

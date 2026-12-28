@@ -43,16 +43,26 @@ const RecordPage = {
       loadRecords();
     }
 
-    const STATUS_OPTIONS = [
-      { value: '', label: '全部状态' },
-      { value: 'pending', label: '待投递' },
-      { value: 'delivered', label: '已投递' },
-      { value: 'viewed', label: '已查看' },
-      { value: 'interview_invited', label: '面试邀请' },
-      { value: 'rejected', label: '不合适' },
-      { value: 'failed', label: '投递失败' },
-      { value: 'expired', label: '已过期' },
-    ];
+    const STATUS_OPTIONS = [{value:'',label:'全部状态'},...Object.entries(DELIVERY_STATUS_MAP).map(([value,r])=>({value,label:r.label}))];
+    const groups={resume:'简历版本',platform:'投递平台',direction:'岗位方向',score:'本地分段',greeting:'招呼语版本'};
+    const cohort=reactive({group:'resume',days:30,data:null});
+    const correction=reactive({id:'',status:''});
+    async function loadOutcomes() {
+      try {
+        const data=await request('/api/v1/outcomes',{query:{days:cohort.days}});
+        if(data.days===cohort.days) cohort.data=data;
+      } catch(e) {showToast(e.message,'failure');}
+    }
+    async function correct(){
+      try {
+        await request('/api/v1/delivery-records/'+encodeURIComponent(correction.id)+'/feedback',{
+          method:'PUT',body:{status:correction.status}
+        });
+        correction.id='';
+        await Promise.all([loadOutcomes(),loadRecords(),loadStats()]);
+        showToast('已记录实际结果，不会重新投递');
+      } catch(e) {showToast(e.message,'failure');}
+    }
 
     /* ---------- 统计区（独立 ViewState，与记录区互不影响） ---------- */
     const statsState = reactive({ phase: 'loading', data: null });
@@ -129,6 +139,7 @@ const RecordPage = {
       loadRecords();
       loadStats();
       loadMatching();
+      loadOutcomes();
     });
 
     onUnmounted(() => {
@@ -137,6 +148,7 @@ const RecordPage = {
     });
 
     return {
+      cohort, groups, correction, correct, loadOutcomes,
       filters, recordsState, loadRecords, onFilterChange, onPageChange, STATUS_OPTIONS,
       statsState, loadStats, statusDistItems, platformDistText, trendBars,
       matchState, loadMatching, percent, stageLabels, failureLabels,
@@ -147,6 +159,35 @@ const RecordPage = {
   },
   template: `
     <div>
+      <div class="card cohorts" v-if="cohort.data">
+        <header class="board-title">
+          <h2>求职反馈</h2>
+          <div class="row">
+            <select class="select" v-model.number="cohort.days" @change="loadOutcomes" aria-label="反馈周期">
+              <option v-for="d in [7,30,90,365]" :value="d">近 {{d}} 天</option>
+            </select>
+            <select class="select" v-model="cohort.group" aria-label="对比维度">
+              <option v-for="(label,id) in groups" :value="id">{{label}}</option>
+            </select>
+          </div>
+        </header>
+        <div class="stat-grid">
+          <div class="stat-card" v-for="(label,id) in {sent:'有效发送',replies:'收到回复',interviews:'面试或录用',unknown:'未确认'}">
+            <div class="stat-value">{{cohort.data.summary[id]}}</div><div class="stat-label">{{label}}</div>
+          </div>
+        </div>
+        <div style="overflow:auto;max-height:280px">
+          <table class="table">
+            <thead><tr><th>{{groups[cohort.group]}}</th><th>有效发送</th><th>回复率</th><th>面试率</th><th>明确拒绝</th><th>标记未回复</th></tr></thead>
+            <tbody><tr v-for="g in cohort.data.groups[cohort.group]" :key="g.label">
+              <td>{{g.label}}</td><td>{{g.sent}}</td><td>{{percent(g.reply_rate)}}</td><td>{{percent(g.interview_rate)}}</td>
+              <td>{{g.rejected}}</td><td>{{g.no_reply}}</td>
+            </tr></tbody>
+          </table>
+        </div>
+        <p class="muted">按记录创建时间和当前结果统计。分母为有效发送，拒绝计入回复。待核实、仅发起沟通、待投递不进入分母。</p>
+        <p class="muted" v-if="cohort.data.gaps.length">简历证据缺口　<span v-for="g in cohort.data.gaps">{{g[0]}} × {{g[1]}}　</span></p>
+      </div>
       <div class="card">
         <div class="row" style="justify-content:space-between;margin-bottom:12px">
           <h2 class="card-title" style="margin:0">AI 匹配分析</h2>
@@ -259,6 +300,15 @@ const RecordPage = {
                   <span :class="['badge', 'badge-' + deliveryStatusLabel(r.status).tone]">
                     {{ deliveryStatusLabel(r.status).label }}
                   </span>
+                  <button class="btn btn-sm correct-record" @click="correction.id=r.record_id;correction.status=r.status==='pending'?'unverified':r.status">更正</button>
+                  <div v-if="correction.id===r.record_id">
+                    <select class="select correct-choice" v-model="correction.status" aria-label="实际结果">
+                      <option v-for="opt in STATUS_OPTIONS.filter(o=>o.value && o.value!=='pending')" :value="opt.value">{{opt.label}}</option>
+                    </select>
+                    <button class="btn btn-sm" @click="correct">保存更正</button>
+                    <button class="btn btn-sm" @click="correction.id=''">取消</button>
+                  </div>
+                  <div v-if="r.failure_reason" class="muted">{{r.failure_reason}}</div>
                   <div class="muted">状态更新时间：{{ relativeTime(r.status_updated_at) }}</div>
                   <div v-if="isStale(r.status_updated_at, 12)" class="form-hint" style="color:var(--tone-orange)">
                     状态较久未同步

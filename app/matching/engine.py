@@ -1,6 +1,6 @@
 """匹配引擎：MatchingEngine 契约（design 8.2）与默认多因子加权评分实现。
 
-因子与默认权重：技能词命中 0.5、经验年限区间 0.2、城市契合 0.15、薪资期望匹配 0.15。
+因子与默认权重：岗位技能覆盖 0.5、经验年限区间 0.2、城市契合 0.15、薪资期望匹配 0.15。
 评分恒在 [0, 100] 区间；单职位计算毫秒级（远低于 2 秒约束）。
 """
 
@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
 from app.domain.models import JobIntention
-from app.parsers.resume_parser import DefaultResumeParser, ResumeMatchProfile, ResumeRawText
+from app.parsers.resume_parser import DefaultResumeParser, ResumeMatchProfile, ResumeRawText, extract_skills
 from app.platforms.spi import PositionDTO
 
 
@@ -26,8 +26,9 @@ class MatchingEngine(Protocol):
     def compute_score(self, resume: ResumeMatchProfile, position: PositionDTO) -> MatchScore: ...
 
 
-_EXP_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*[-~到至]\s*(\d+(?:\.\d+)?)\s*年")
-_EXP_PLUS = re.compile(r"(\d+(?:\.\d+)?)\s*年以上")
+_EXP_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*[-~～–—到至]\s*(\d+(?:\.\d+)?)\s*年")
+_EXP_PLUS = re.compile(r"(\d+(?:\.\d+)?)\s*年(?:以上|\+)")
+_EXP_AT_LEAST = re.compile(r"(?:至少|最低|不少于)\s*(\d+(?:\.\d+)?)\s*年")
 _EXP_BELOW = re.compile(r"(\d+(?:\.\d+)?)\s*年以下")
 
 
@@ -38,7 +39,7 @@ def parse_experience_requirement(req: str) -> tuple[float | None, float | None]:
     m = _EXP_RANGE.search(req)
     if m:
         return float(m.group(1)), float(m.group(2))
-    m = _EXP_PLUS.search(req)
+    m = _EXP_PLUS.search(req) or _EXP_AT_LEAST.search(req)
     if m:
         return float(m.group(1)), None
     m = _EXP_BELOW.search(req)
@@ -91,11 +92,10 @@ class WeightedFactorEngine:
 
     @staticmethod
     def _skill_factor(resume: ResumeMatchProfile, position: PositionDTO) -> float:
-        job_text = " ".join([position.title, position.experience_req, position.industry]).lower()
-        if not resume.skills:
-            return 0.0
-        hits = sum(1 for s in resume.skills if s in job_text)
-        return hits / len(resume.skills)
+        requested = extract_skills(" ".join(
+            [position.title, position.experience_req, getattr(position, "jd_text", None) or ""]
+        ))
+        return len(requested & resume.skills) / len(requested) if requested else 0.0
 
     @staticmethod
     def _experience_factor(resume: ResumeMatchProfile, position: PositionDTO) -> float:

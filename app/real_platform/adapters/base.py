@@ -4,22 +4,19 @@
 异常严格归类三类统一异常。
 """
 
-import asyncio
 from datetime import datetime, timedelta
 
 from app.infra.logging import get_logger
 from app.platforms.spi import (
     ApplyResult,
     EncryptedResumeRef,
-    PlatformAdapter,
     PlatformRecordRef,
-    PlatformUnavailableError,
     PositionDTO,
     RateLimitPolicy,
     StatusReceipt,
 )
 from app.real_platform.browser.session_manager import get_session_manager
-from app.real_platform.browser.worker import BrowserCommand, OpType
+from app.real_platform.browser.worker import BrowserCommand, CommandTimeoutError, OpType
 
 logger = get_logger("real_adapter")
 
@@ -73,7 +70,16 @@ class RealPlatformAdapterBase:
             op_type=OpType.SUBMIT,
             payload=payload,
         )
-        return self._dispatch(command)
+        try:
+            return self._dispatch(command)
+        except (CommandTimeoutError, TimeoutError):
+            # 浏览器线程可能已提交。超时不等于失败，也不允许再次发起。
+            return ApplyResult(
+                success=False,
+                platform_record_ref=self.pages.receipt_ref(position.position_id),
+                failure_reason="操作超时，请在平台核实，未自动重发",
+                outcome="unverified",
+            )
 
     def fetch_application_status(self, record_refs: list[PlatformRecordRef]) -> list[StatusReceipt]:
         command = BrowserCommand(
@@ -127,6 +133,11 @@ class RealPlatformAdapterBase:
         """页面操作承载（由绑定模块适配执行：默认经平台执行器模块）。"""
         from app.real_platform.adapters import page_exec
 
+        # 等待队列期间可能触发新的人工验证，执行前再次核实。
+        if command.op_type in {OpType.FETCH, OpType.FETCH_JD, OpType.SUBMIT, OpType.STATUS}:
+            from app.real_platform.browser import captcha as captcha_gate
+
+            captcha_gate.gate_check(self._session_factory(), self.platform_id, command.op_type.value)
         return page_exec.execute(self, page, command)
 
     def _validate_positions(self, raw_list: list) -> list[PositionDTO]:

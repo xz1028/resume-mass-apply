@@ -22,6 +22,7 @@ const GlobalNav = {
     return {
       navs: [
         { path: '#/resumes', label: '简历管理', icon: NAV_ICONS.resumes },
+        { path: '#/decisions', label: '选岗助手', icon: NAV_ICONS.records },
         { path: '#/positions', label: '职位推荐', icon: NAV_ICONS.positions },
         { path: '#/tasks', label: '投递任务', icon: NAV_ICONS.tasks },
         { path: '#/records', label: '投递记录', icon: NAV_ICONS.records },

@@ -11,6 +11,7 @@ logger = get_logger("audit")
 
 
 class AuditAction(str, Enum):
+    FEEDBACK = "manual_feedback"
     AUTHORIZE = "authorize"
     REVOKE_AUTHORIZATION = "revoke_authorization"
     CREATE_DELIVERY_TASK = "create_delivery_task"

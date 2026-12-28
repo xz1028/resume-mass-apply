@@ -6,16 +6,19 @@ D1 红线：AI 不进推荐主链路（GET /recommendations 的 match_score 语�
 """
 
 import asyncio
-import hashlib
 import json
 import re
 
 from sqlalchemy.orm import Session
 
 from app.ai.ai_settings import AiSettings
+from app.ai.cache import jd_hash_of as jd_hash_of
+from app.ai.cache import resume_hash_of as resume_hash_of
 from app.ai.config.service import ModelConfigService
-from app.ai.llm.client import LlmCallError
-from app.ai.llm.client import get_llm_client  # noqa: F401 - shared client injection point for the workflow
+from app.ai.llm.client import (
+    LlmCallError,
+    get_llm_client,  # noqa: F401 - shared client injection point for the workflow
+)
 from app.ai.models import CallKind
 from app.ai.repositories import AiCallLogRepository
 from app.config import settings
@@ -25,16 +28,6 @@ from app.infra.logging import get_logger
 logger = get_logger("ai_matching")
 
 REASON_MAX_CHARS = 500
-
-
-def resume_hash_of(resume_text: str) -> str:
-    """简历指纹：sha256(默认简历解密全文)，与既有 matching_service 缓存键同源同算法。"""
-    return hashlib.sha256(resume_text.encode("utf-8")).hexdigest()
-
-
-def jd_hash_of(jd_text: str) -> str:
-    """JD 指纹：sha256(实际使用 JD 文本)——发送什么就缓存什么。"""
-    return hashlib.sha256(jd_text.encode("utf-8")).hexdigest()
 
 
 def _unique_object(pairs):
@@ -62,9 +55,7 @@ def parse_score_response(content: str) -> tuple[int, str] | None:
         if start < 0:
             return None
         try:
-            data, _ = json.JSONDecoder(object_pairs_hook=_unique_object).raw_decode(
-                stripped[start:]
-            )
+            data, _ = json.JSONDecoder(object_pairs_hook=_unique_object).raw_decode(stripped[start:])
         except (ValueError, TypeError):
             return None
     if not isinstance(data, dict):
@@ -105,6 +96,8 @@ class AiMatchingService:
         user_id: str,
         resume_text: str,
         position: JobPosition,
+        *,
+        resume_id: str = "",
     ) -> dict:
         """单职位评分链：缓存命中→JD 获取→脱敏截断→Prompt→LLM→解析校验→落缓存。
 
@@ -112,7 +105,7 @@ class AiMatchingService:
         """
         from app.ai.matching.workflow import MatchingWorkflow
 
-        return await MatchingWorkflow(self, user_id, resume_text, position).run()
+        return await MatchingWorkflow(self, user_id, resume_text, position, resume_id).run()
 
     # ---------- 批处理（编排器调用） ----------
 
@@ -122,6 +115,8 @@ class AiMatchingService:
         resume_text: str,
         positions: list[JobPosition],
         on_progress=None,
+        *,
+        resume_id: str = "",
     ) -> dict:
         """逐职位串行处理（Semaphore 并发由编排器控制；此处逐职位独立提交）。"""
         results: dict[str, dict] = {}
@@ -129,10 +124,10 @@ class AiMatchingService:
 
         async def _one(position: JobPosition) -> None:
             async with semaphore:
-                result = await self.score_one(user_id, resume_text, position)
-                results[position.position_id] = result
+                result = await self.score_one(user_id, resume_text, position, resume_id=resume_id)
+                results[position.key] = result
                 if on_progress is not None:
-                    on_progress(position.position_id, result)
+                    on_progress(position.key, result)
 
         await asyncio.gather(*[_one(p) for p in positions], return_exceptions=False)
         return results

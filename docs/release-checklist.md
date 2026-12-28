@@ -1,42 +1,49 @@
-# 发布检查清单（Release Checklist）
+# Windows x64 发布检查清单
 
-> 人工勾选留档：任一不满足**禁止对外发布**（spec 4.4.3 / 6.6.4）。
-> 用法：每次发布前逐项核对勾选，全部通过后方可执行 `python scripts/build_release.py`。
+## 1.0.0 构建和交付
 
-## 一、测试全绿
+目标为 `main` 的拉取请求、推送到 `main` 或 `master` 的提交，以及手动运行的 CI 都会在 Windows x64 上执行完整测试。通过后，CI 用 PyInstaller 6 打包，解压成品并运行本机冒烟测试。CI 只上传工作流产物，不创建公开 Release。
 
-- [ ] `pytest -q` 全量通过（既有 142 项 + 新增测试，不删不改既有用例）
-- [ ] CI 徽章为通过态（推送后 GitHub Actions 全绿）
+1. 记录发布提交 SHA，确认项目版本、应用版本与工作流产物名一致。发布时使用对应提交的成功构建。
+2. 从该次 CI 下载 `resume-mass-apply-windows-x64-1.0.0`，解开外层归档，保留内层 `resume-mass-apply-green.zip` 原始字节。
+3. 在这三个文件所在目录运行以下 PowerShell 命令，独立复核下载内容。
 
-## 二、脱敏自检
+```powershell
+$zip = 'resume-mass-apply-green.zip'
+$hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+if ((Get-Content -Raw -Encoding ascii SHA256SUMS.txt).Trim() -cne "$hash  $zip") {
+    throw 'SHA256 mismatch'
+}
+```
 
-- [ ] 仓库无真实简历文件与 `data/` 运行数据入库（git status 对 data/ 变化不可见）
-- [ ] 仓库无密钥/凭证/Token 类文件（`.env` 已忽略，仅 `.env.example` 模板）
-- [ ] 无含敏感信息的日志文件入库
-- [ ] 演示数据全量审查：无真实个人信息、无 API Key、联系方式均为演示专用值（`138****` / `demo@example.com`）
-- [ ] 材料全量脱敏：截图/视频/文档无真实联系方式与凭证
+4. 核对目标提交、版本和授权后，将绿色包、`SHA256SUMS.txt` 与 `RELEASE_NOTES.txt` 一并附到对应版本。保留工作流链接、提交 SHA、文件大小与实际校验结果。
 
-## 三、作品材料齐备（四件套）
+## Windows 本机构建
 
-- [ ] `docs/user-guide.md` 用户说明书（含安装/演示/真实使用/AI 配置/常见问题五部分 + 华为云部署章节）
-- [ ] `docs/architecture/` 两图齐备（context + pipeline，PlantUML 图源 + PNG 双交付）
-- [ ] `docs/video/demo.mp4` 演示视频（3 分钟 ±30 秒，按 demo-script.md 分镜录制）
-- [ ] `docs/poster.pdf` 一页纸简介（五要素齐备）
+在目标提交的干净工作目录中，用 Python 3.12 x64 建立独立虚拟环境。以下步骤与 CI 使用同一个构建入口，适用于无法调整仓库工作流时的本机复验。
 
-## 四、许可证与随附声明就位
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]" "pyinstaller>=6.12,<7"
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe scripts/build_release.py
+```
 
-- [ ] 仓库根 `LICENSE`（Apache-2.0 标准全文）存在且未被改动
-- [ ] 仓库根 `NOTICE` 存在，版权声明与 LICENSE/README 三处一致
-- [ ] `docs/licenses/THIRD_PARTY.md` 覆盖全部运行时依赖（无 GPL/AGPL 新增，PyMuPDF 豁免说明在档）
+默认输出目录为 `release/`。若已存在产物，可追加 `--output-dir release/1.0.0-rebuild` 指向新的空目录。构建不会删除已有文件，也不跳过测试。
 
-## 五、徽章与门面
+## 自动检查范围
 
-- [ ] README 徽章通过态且链接可点开（CI Actions 构建详情可达）
-- [ ] README 核心截图 ≥4 张且与运行实况一致（`docs/assets/`）
-- [ ] 获取方式直达（仓库地址 + Releases 入口可访问）
+- [ ] 全量 pytest 通过。PyInstaller 的独立运行目录和 ZIP 各不超过 300 MiB。
+- [ ] 重新计算 ZIP 的 SHA256，与清单逐字核对。CI 再用 PowerShell 独立计算。
+- [ ] 在含中文和空格的临时路径中解压成品，确认启动器、exe、前端、评测资源与许可文件齐备，`data/` 为空，未夹带数据库、日志、密钥或缓存目录。
+- [ ] 启动解压后的 exe，访问回环地址，核对健康检查、首页、前端脚本、演示状态和非空决策列表。
+- [ ] 在新演示库中完成一次 AI 关闭状态下的精排，确认 LangGraph 执行记录已生成。此检查不调用真实模型或招聘平台。
 
-## 六、发布产物（构建后核对）
+## 发布前人工核对
 
-- [ ] `release/` 三件套：分发包 zip + SHA256SUMS.txt + RELEASE_NOTES.txt
-- [ ] 压缩包体积 ≤300MB；解压后 `data/` 为空、无 `__pycache__` 残留
-- [ ] 全新 Windows 11 x64（无 Python）机器复验：解压 → 双击 → 30 秒开箱 → 演示旅程 → 退出演示（记录验收结论）
+- [ ] 检查仓库、截图、视频、说明书和演示数据，确保没有真实简历、私人信息、凭据、密钥、运行数据或含敏感信息的日志。
+- [ ] 对照本次依赖与随包文件复核 LICENSE、NOTICE 和第三方声明，核实实际适用的分发条款。
+- [ ] 核对 README、用户指南、架构图、演示视频、海报及下载入口与本版本一致。
+- [ ] 在未安装 Python 的干净 Windows x64 环境解压，双击 `start.bat`，记录就绪时间、浏览器打开情况、演示体验、退出演示与重启结果。
+- [ ] 核实说明中已标明绿色包不内置 Playwright、浏览器或可选向量模型。自动测试不覆盖真实平台页面、真实投递、真实 AI 服务或独立机器上的双击启动。

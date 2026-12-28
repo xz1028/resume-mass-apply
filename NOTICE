@@ -10,11 +10,11 @@ Copyright 2026 xz1028
 - APScheduler（MIT）
 - httpx（BSD-3）
 - cryptography（Apache-2.0 / BSD-3）
-- PyMuPDF（AGPL 向商业豁免的 Apache-2.0 授权条目，详见 THIRD_PARTY.md 说明）
+- pypdf（BSD-3-Clause）
+- LangGraph（MIT）
 - python-docx（MIT）
 - structlog（MIT / Apache-2.0）
 - prometheus-client（Apache-2.0）
 - Vue.js 3 运行时（本地托管，MIT）
 
-演示数据说明：本软件演示模式生成的职位、公司与人物均为虚构演示数据，
-不对应任何真实企业与个人。
+演示模式包含示例公司名称、虚构职位和人物，不代表相关企业实际在招。

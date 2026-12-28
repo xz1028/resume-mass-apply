@@ -1,5 +1,6 @@
 @echo off
 chcp 65001 >nul
+setlocal
 cd /d "%~dp0"
 title 就业海投简历
 
@@ -8,7 +9,7 @@ REM Config area (single source of truth)
 REM ============================================================
 set "APP_HOST=127.0.0.1"
 set "APP_PORT=8000"
-set "APP_URL=http://localhost:%APP_PORT%"
+set "APP_URL=http://%APP_HOST%:%APP_PORT%"
 set "PROBE_INTERVAL_SEC=2"
 set "PROBE_TIMEOUT_SEC=60"
 set "HEALTH_CHECK_INTERVAL_SEC=5"
@@ -22,12 +23,17 @@ REM ============================================================
 REM Environment check: embedded runtime core files exist
 REM ============================================================
 echo [环境自检中]...
+if not exist "data" mkdir "data"
+if not exist "data" (
+    call :fail "无法创建数据目录" "请将程序解压到有写入权限的文件夹"
+    goto :eof
+)
 
 if not exist "_internal" (
     call :fail "程序文件不完整" "请重新解压分发包并核对校验和（见 RELEASE_NOTES.txt）"
     goto :eof
 )
-if not exist "_internal\%SERVER_EXE%" if not exist "%SERVER_EXE%" (
+if not exist "%SERVER_EXE%" (
     call :fail "程序文件不完整" "请重新解压分发包并核对校验和（见 RELEASE_NOTES.txt）"
     goto :eof
 )
@@ -58,6 +64,7 @@ REM ============================================================
 :port_free
 echo [服务启动中] 访问地址：%APP_URL%
 set "RMA_DEMO_MODE=auto"
+set "PYTHONUTF8=1"
 start "" /b "%SERVER_EXE%" --port=%APP_PORT% >"%LOG_FILE%" 2>&1
 
 REM ============================================================
@@ -91,7 +98,7 @@ echo.
 echo    访问地址：%APP_URL%
 echo    如浏览器未自动打开，请手动复制上方地址访问
 echo.
-echo    当前为演示模式：数据为虚构演示数据，可在页面顶部退出
+echo    首次打开时使用虚构数据，演示状态以页面提示为准
 echo.
 echo    关闭本窗口将退出软件
 echo.
@@ -126,5 +133,5 @@ REM Health probe via Windows built-in curl.exe (decision D6):
 REM single 3s timeout + HTTP 200 + status=ok triple contract,
 REM ERRORLEVEL 0 = healthy / 1 = not.
 :probe_health
-curl -s -m 3 "http://%APP_HOST%:%APP_PORT%/health" 2>nul | findstr /c:"""status"":""ok""" >nul 2>&1
+curl.exe --noproxy "*" -fsS -m 3 "http://%APP_HOST%:%APP_PORT%/health" 2>nul | findstr /L /C:"\"status\":\"ok\"" >nul 2>&1
 if errorlevel 1 (exit /b 1) else (exit /b 0)

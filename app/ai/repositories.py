@@ -45,6 +45,7 @@ class ModelConfigRepository:
     def get_active(self) -> AiModelConfigRow | None:
         return self._session.scalar(
             select(AiModelConfigRow).where(AiModelConfigRow.is_active.is_(True))
+            .execution_options(populate_existing=True)
         )
 
     def update_fields(self, config_id: str, **values) -> None:
@@ -83,21 +84,27 @@ class AiMatchCacheRepository:
         self._session = session
 
     def find(self, user_id: str, resume_hash: str, position_id: str, jd_hash: str) -> AiMatchResultRow | None:
-        row = self._session.scalar(
-            select(AiMatchResultRow).where(
-                AiMatchResultRow.user_id == user_id,
-                AiMatchResultRow.resume_hash == resume_hash,
-                AiMatchResultRow.position_id == position_id,
-                AiMatchResultRow.jd_hash == jd_hash,
-            )
-        )
-        if row is None:
-            return None
-        if row.generated_at < datetime.now() - timedelta(seconds=settings.ai_match_cache_ttl_seconds):
-            return None  # TTL 过期读取跳过
-        return row
+        return self.current(user_id, resume_hash, {position_id: jd_hash}).get(position_id)
 
-    def save(self, user_id: str, resume_hash: str, position_id: str, jd_hash: str, score: int, reason: str) -> None:
+    def current(self, user_id: str, resume_hash: str, jobs: dict[str, str]) -> dict[str, AiMatchResultRow]:
+        """单条和批量查询共享版本、岗位、JD 及 TTL 校验。"""
+        if not jobs:
+            return {}
+        cutoff = datetime.now() - timedelta(seconds=settings.ai_match_cache_ttl_seconds)
+        query = select(AiMatchResultRow).where(
+            AiMatchResultRow.user_id == user_id,
+            AiMatchResultRow.resume_hash == resume_hash,
+            AiMatchResultRow.generated_at > cutoff,
+        )
+        if len(jobs) <= 500:
+            query = query.where(AiMatchResultRow.position_id.in_(jobs))
+        rows = self._session.scalars(
+            query.order_by(AiMatchResultRow.generated_at, AiMatchResultRow.id)
+            .execution_options(populate_existing=True)
+        )
+        return {row.position_id: row for row in rows if jobs.get(row.position_id) == row.jd_hash}
+
+    def save(self, user_id: str, resume_hash: str, position_id: str, jd_hash: str, score: int, reason: str) -> AiMatchResultRow:
         existing = self._session.scalar(
             select(AiMatchResultRow).where(
                 AiMatchResultRow.user_id == user_id,
@@ -111,18 +118,13 @@ class AiMatchCacheRepository:
             existing.reason = reason
             existing.generated_at = datetime.now()
         else:
-            self._session.add(
-                AiMatchResultRow(
-                    user_id=user_id,
-                    resume_hash=resume_hash,
-                    position_id=position_id,
-                    jd_hash=jd_hash,
-                    score=score,
-                    reason=reason,
-                    generated_at=datetime.now(),
-                )
+            existing = AiMatchResultRow(
+                user_id=user_id, resume_hash=resume_hash, position_id=position_id,
+                jd_hash=jd_hash, score=score, reason=reason, generated_at=datetime.now(),
             )
+            self._session.add(existing)
         self._session.flush()
+        return existing
 
     def lru_cleanup(self) -> int:
         """容量 2000 行 LRU 清理（批任务尾部顺带执行）。"""
@@ -194,26 +196,20 @@ class AiGreetingRepository:
         delivery_task_id: str,
         text: str,
         source: str,
+        generated_at: datetime | None = None,
     ) -> AiGreetingRow:
-        self._session.add(
-            AiGreetingRow(
-                user_id=user_id,
-                resume_hash=resume_hash,
-                position_id=position_id,
-                jd_hash=jd_hash,
-                delivery_task_id=delivery_task_id,
-                text=text,
-                source=source,
-                generated_at=datetime.now(),
-            )
-        )
+        # 同一清单重复生成仅替换 AI 原版，不能覆盖编辑或延长缓存有效期。
+        row = self.find_by_task_and_position(delivery_task_id, position_id)
+        if row is None:
+            row = AiGreetingRow(user_id=user_id, position_id=position_id,
+                                delivery_task_id=delivery_task_id)
+            self._session.add(row)
+        row.resume_hash = resume_hash
+        row.jd_hash = jd_hash
+        row.text = text
+        row.source = source
+        row.generated_at = generated_at or datetime.now()
         self._session.flush()
-        row = self._session.scalar(
-            select(AiGreetingRow).where(
-                AiGreetingRow.delivery_task_id == delivery_task_id,
-                AiGreetingRow.position_id == position_id,
-            ).order_by(AiGreetingRow.generated_at.desc())
-        )
         return row
 
     def set_edited(self, delivery_task_id: str, position_id: str, edited_text: str) -> bool:
@@ -329,13 +325,13 @@ class AiBatchTaskRepository:
             return 0
         terminal = list(
             self._session.scalars(
-                select(AiBatchTaskRow.id)
+                select(AiBatchTaskRow.task_id)
                 .where(AiBatchTaskRow.status.in_(["completed", "rejected", "cancelled"]))
                 .order_by(AiBatchTaskRow.updated_at.asc())
                 .limit(total - settings.ai_batch_task_retention)
             )
         )
         if terminal:
-            self._session.execute(delete(AiBatchTaskRow).where(AiBatchTaskRow.id.in_(terminal)))
+            self._session.execute(delete(AiBatchTaskRow).where(AiBatchTaskRow.task_id.in_(terminal)))
             self._session.flush()
         return len(terminal)

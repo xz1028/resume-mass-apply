@@ -39,7 +39,7 @@ class MatchingSettingsDTO(BaseModel):
 def _to_dto(item: dict) -> RecommendedPositionDTO:
     p = item["position"]
     return RecommendedPositionDTO(
-        position_id=p.position_id,
+        position_id=p.key,
         platform_id=p.platform_id,
         title=p.title,
         company=p.company,

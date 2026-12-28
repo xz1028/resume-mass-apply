@@ -75,6 +75,8 @@ class JobPositionRow(Base):
     publish_expire_at: Mapped[datetime] = mapped_column(DateTime)
     fetched_at: Mapped[datetime] = mapped_column(DateTime)
     expired: Mapped[bool] = mapped_column(Boolean, default=False)
+    detail_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    signals: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     jd_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     jd_fetched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
@@ -92,6 +94,15 @@ class DeliveryTaskRow(Base):
     success_count: Mapped[int] = mapped_column(Integer, default=0)
     failed_count: Mapped[int] = mapped_column(Integer, default=0)
     skipped_count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class PreviewRow(Base):
+    """One immutable target per reviewed task. No raw resume or JD."""
+    __tablename__ = "delivery_previews"
+    task_id: Mapped[str] = mapped_column(ForeignKey("delivery_tasks.task_id", ondelete="CASCADE"), primary_key=True)
+    job_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    metrics: Mapped[dict] = mapped_column(JSON,default=dict)
 
 
 class DeliveryRecordRow(Base):

@@ -1,4 +1,4 @@
-"""AI 领域枚举与 ORM 实体（5 张新表）。
+"""AI 领域枚举与 ORM 实体。
 
 继承既有 DeclarativeBase 元数据，database.create_all() 自动建表；
 Key 列为 AES-256-GCM 密文（LargeBinary），永不存明文。
@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from sqlalchemy import Boolean, DateTime, Index, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.repositories.orm import Base
@@ -105,11 +105,16 @@ class AiMatchResultRow(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[str] = mapped_column(String(64))
     resume_hash: Mapped[str] = mapped_column(String(64))
-    position_id: Mapped[str] = mapped_column(String(64))
+    position_id: Mapped[str] = mapped_column(Text)
     jd_hash: Mapped[str] = mapped_column(String(64))
     score: Mapped[int] = mapped_column(Integer)
     reason: Mapped[str] = mapped_column(Text, default="")
     generated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+    @property
+    def revision(self) -> str:
+        """过期后同一缓存行可被重新评分，旧任务不能借此获得新分数。"""
+        return f"{self.id}@{self.generated_at.isoformat()}"
 
 
 class AiGreetingRow(Base):
@@ -124,7 +129,7 @@ class AiGreetingRow(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[str] = mapped_column(String(64))
     resume_hash: Mapped[str] = mapped_column(String(64))
-    position_id: Mapped[str] = mapped_column(String(64))
+    position_id: Mapped[str] = mapped_column(Text)
     jd_hash: Mapped[str] = mapped_column(String(64))
     delivery_task_id: Mapped[str] = mapped_column(String(64))
     text: Mapped[str] = mapped_column(Text, default="")
@@ -170,6 +175,18 @@ class AiBatchTaskRow(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, onupdate=datetime.now)
 
 
+class AiMatchScopeRow(Base):
+    """仅存请求指纹和已完成的缓存版本号，轮询旧任务不混入其他批次的结果。"""
+
+    __tablename__ = "ai_match_scopes"
+
+    task_id: Mapped[str] = mapped_column(
+        ForeignKey("ai_batch_tasks.task_id", ondelete="CASCADE"), primary_key=True
+    )
+    request_hash: Mapped[str] = mapped_column(String(64))
+    result_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+
+
 class AiMatchRunRow(Base):
     """脱敏执行轨迹；不存输入、输出正文或凭证，不作为质量标签。"""
 
@@ -178,7 +195,7 @@ class AiMatchRunRow(Base):
 
     run_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id: Mapped[str] = mapped_column(String(64))
-    position_id: Mapped[str] = mapped_column(String(64))
+    position_id: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16))
     failure_kind: Mapped[str] = mapped_column(String(32), default="")
     cache_hit: Mapped[bool] = mapped_column(Boolean, default=False)

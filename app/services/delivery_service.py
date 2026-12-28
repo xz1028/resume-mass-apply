@@ -9,7 +9,10 @@ import asyncio
 import hashlib
 from datetime import datetime
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
+from app.domain.identity import position_key
+from app.repositories.orm import DeliveryTaskRow, PreviewRow
 
 from app.api.v1.errors import (
     DailyLimitReachedError,
@@ -66,6 +69,12 @@ def get_daily_limit(session: Session) -> int:
     return int(SettingRepository(session).get(DAILY_LIMIT_KEY, settings.daily_delivery_limit))
 
 
+def target_snapshot(p):
+    return dict(platform_id=p.platform_id, position_id=p.key, company=p.company,
+                title=p.title, city=p.city, salary_min=p.salary_min, salary_max=p.salary_max,
+                experience_req=p.experience_req, detail_url=p.detail_url)
+
+
 class DeliveryService:
     def __init__(
         self,
@@ -88,9 +97,13 @@ class DeliveryService:
         user_id: str,
         position_ids: list[str] | None = None,
         filter_condition: dict | None = None,
+        resume_id: str | None = None,
     ) -> dict:
         """两种圈选方式统一归一化为目标职位集合，执行前置校验，生成待确认清单。"""
-        resume = ResumeRepository(self._session).get_default(user_id)
+        repo = ResumeRepository(self._session)
+        if resume_id is not None and filter_condition is not None:
+            raise InvalidParamError("指定简历时请勾选具体岗位")
+        resume = repo.get(user_id,resume_id) if resume_id is not None else repo.get_default(user_id)
         if resume is None:
             raise NotFoundError("请先上传简历并设置默认简历档案")
 
@@ -109,13 +122,20 @@ class DeliveryService:
         duplicate_blocked = False
         quota_exhausted = False
         for position in positions:
+            if position.position_id.startswith("demo_x_"):
+                rejected.append(self._reject_item(position, "展示用职位不可投递"))
+                continue
             if position.expired or position.publish_expire_at <= now:
                 rejected.append(self._reject_item(position, "职位已过期"))
                 continue
             if BlacklistService.is_blacklisted(position, blacklist):
                 rejected.append(self._reject_item(position, "命中投递黑名单"))
                 continue
-            last = record_repo.find_recent_delivered(user_id, position.position_id)
+            if record_repo.reserved(user_id, position):
+                duplicate_blocked = True
+                rejected.append(self._reject_item(position, "已有进行中、待核实或近期沟通记录"))
+                continue
+            last = record_repo.find_recent_delivered(user_id, position.position_id, platform_id=position.platform_id)
             if last is not None:
                 duplicate_blocked = True
                 rejected.append(
@@ -152,9 +172,15 @@ class DeliveryService:
                 created_at=now,
                 resume_id=resume.resume_id,
                 resume_snapshot=snapshot,
-                target_position_ids=[p.position_id for p in valid],
+                target_position_ids=[p.key for p in valid],
             )
         )
+        from app.services.decisions import snapshot_metrics
+        from app.parsers.resume_parser import DefaultResumeParser
+        raw = DefaultResumeParser().extract_text(resume.name,resume.format.value,content)
+        metrics = snapshot_metrics(self._session,user_id,valid,raw)
+        for p, metric in zip(valid,metrics,strict=True):
+            self._session.add(PreviewRow(task_id=task.task_id, job_key=p.key, snapshot=target_snapshot(p),metrics=metric))
         record_audit(
             self._session,
             AuditAction.CREATE_DELIVERY_TASK,
@@ -173,6 +199,7 @@ class DeliveryService:
                 "platform_distribution": platform_dist,
                 "resume_name": resume.name,
                 "rejected": rejected,
+                "targets": [target_snapshot(p) for p in valid],
             },
         }
 
@@ -185,7 +212,7 @@ class DeliveryService:
         pos_repo = PositionRepository(self._session)
         if position_ids:
             positions = pos_repo.get_by_ids(position_ids)
-            found = {p.position_id for p in positions}
+            found = {p.key for p in positions}
             missing = [pid for pid in position_ids if pid not in found]
             if missing:
                 raise NotFoundError(f"职位不存在: {', '.join(missing[:3])}")
@@ -225,7 +252,7 @@ class DeliveryService:
     @staticmethod
     def _reject_item(position, reason: str) -> dict:
         return {
-            "position_id": position.position_id,
+            "position_id": position.key,
             "title": position.title,
             "reason": reason,
         }
@@ -233,12 +260,34 @@ class DeliveryService:
     # ---------- 确认（先落库后发送） ----------
 
     def confirm_task(self, user_id: str, task_id: str) -> DeliveryTask:
+        # First statement takes SQLite's write lock. Losing requests cannot reserve twice.
+        try:
+            claimed = self._session.execute(
+                update(DeliveryTaskRow).where(
+                    DeliveryTaskRow.task_id == task_id,
+                    DeliveryTaskRow.user_id == user_id,
+                    DeliveryTaskRow.status == TaskStatus.pending_confirm.value,
+                ).values(status=TaskStatus.executing.value)
+            )
+            self._session.expire_all()
+            if not claimed.rowcount:
+                existing = TaskRepository(self._session).get(task_id)
+                if not existing or existing.user_id != user_id:
+                    raise NotFoundError("投递任务不存在")
+                raise TaskStateConflictError("清单已处理，不能重复确认")
+            return self._reserve(user_id, task_id)
+        except Exception:
+            self._session.rollback()
+            raise
+
+    def _reserve(self, user_id: str, task_id: str) -> DeliveryTask:
         task_repo = TaskRepository(self._session)
         task = task_repo.get(task_id)
         if task is None or task.user_id != user_id:
             raise NotFoundError(f"投递任务不存在: {task_id}")
-        if task.status != TaskStatus.pending_confirm:
-            raise TaskStateConflictError(f"任务状态为 {task.status.value}，无法确认")
+        _, content = self._resume_service.get_decrypted(user_id, task.resume_id)
+        if hashlib.sha256(content).hexdigest() != task.resume_snapshot.content_hash:
+            raise TaskStateConflictError("简历已变更，请重新预览")
 
         profile = SeekerRepository(self._session).get_or_create(user_id)
         if not profile.contact.is_valid():
@@ -246,6 +295,19 @@ class DeliveryService:
 
         positions = PositionRepository(self._session).get_by_ids(task.target_position_ids)
         now = datetime.now()
+        if not positions or len(positions) != len(task.target_position_ids):
+            raise TaskStateConflictError("岗位已变更，请重新预览")
+        repo = RecordRepository(self._session)
+        if repo.count_today(user_id, now) + len(positions) > get_daily_limit(self._session):
+            raise DailyLimitReachedError("今日剩余额度不足，请重新圈选")
+        blacklist = BlacklistRepository(self._session).list_by_user(user_id)
+        for p in positions:
+            preview = self._session.get(PreviewRow, (task_id,p.key))
+            if (not preview or preview.snapshot != target_snapshot(p) or p.expired
+                    or p.publish_expire_at <= now or BlacklistService.is_blacklisted(p,blacklist)):
+                raise TaskStateConflictError("岗位已变更或清单过期，请重新预览")
+            if repo.reserved(user_id,p) or repo.find_recent_delivered(user_id,p.position_id,platform_id=p.platform_id):
+                raise DuplicateDeliveryError("该岗位已投递、正在投递或需核实状态")
         records = [
             DeliveryRecord(
                 record_id=new_id("rec_"),
@@ -261,7 +323,6 @@ class DeliveryService:
             for p in positions
         ]
         RecordRepository(self._session).bulk_add(records)
-        task_repo.update_status(task_id, TaskStatus.executing)
         record_audit(
             self._session,
             AuditAction.CONFIRM_DELIVERY_TASK,
@@ -408,7 +469,7 @@ class DeliveryService:
         for index, record in enumerate(records):
             if task.task_id in _cancel_flags:
                 break
-            position = pos_repo.get(record.position_id)
+            position = pos_repo.get(position_key(record.platform_id, record.position_id))
             if position is None:
                 skipped += 1
                 continue
@@ -416,7 +477,7 @@ class DeliveryService:
                 skipped += 1
                 logger.info("delivery_skip_blacklist", position_id=position.position_id)
                 continue
-            if record_repo.find_recent_delivered(task.user_id, position.position_id) is not None:
+            if record_repo.find_recent_delivered(task.user_id, position.position_id, platform_id=platform_id) is not None:
                 skipped += 1
                 logger.info("delivery_skip_duplicate", position_id=position.position_id)
                 continue
@@ -424,14 +485,28 @@ class DeliveryService:
                 record_repo.update_status(record.record_id, DeliveryStatus.expired, datetime.now())
                 self._session.commit()
                 continue
-            wait = self._rate_limiters.wait_time(platform_id)
-            if wait > 0:
+            while (wait := self._rate_limiters.wait_time(platform_id)) > 0:
+                if task.task_id in _cancel_flags:
+                    return skipped
                 logger.info(
                     "rate_limit_wait",
                     platform_id=platform_id,
                     wait_seconds=round(wait, 2),
                 )
-                await asyncio.sleep(wait)
+                await asyncio.sleep(min(1.0, wait))
+            self._session.expire_all()
+            current = pos_repo.get(position.key)
+            preview = self._session.get(PreviewRow,(task.task_id,position.key))
+            current_auth = AuthorizationRepository(self._session).get(platform_id)
+            if (not current or not preview or preview.snapshot != target_snapshot(current)
+                    or not current_auth or current_auth.status != AuthStatus.authorized
+                    or current.expired or current.publish_expire_at <= datetime.now()
+                    or BlacklistService.is_blacklisted(current,BlacklistRepository(self._session).list_by_user(task.user_id))
+                    or hashlib.sha256(content).hexdigest() != task.resume_snapshot.content_hash):
+                record_repo.update_status(record.record_id,DeliveryStatus.failed,datetime.now(),
+                                          failure_reason="确认后数据或授权已变化，已停止发送")
+                self._session.commit()
+                continue
             try:
                 await self._submit_with_retry(
                     task, platform_id, adapter, position, resume_ref, profile.contact, record
@@ -472,10 +547,16 @@ class DeliveryService:
             industry=position.industry,
             experience_req=position.experience_req,
             publish_expire_at=position.publish_expire_at,
+            detail_url=position.detail_url,
+            signals=position.signals,
         )
         attempts = 1 + settings.retry_max_attempts
         backoffs = settings.retry_backoff_seconds or [5, 15]
-        final_greeting = self._read_final_greeting(task.task_id, position.position_id)
+        final_greeting, version = self._read_final_greeting(task.task_id, position.key, platform_id)
+        preview = self._session.get(PreviewRow, (task.task_id, position.key))
+        if preview is not None:
+            preview.metrics = {**preview.metrics, "greeting": version}
+            self._session.commit()
         for attempt in range(attempts):
             if task.task_id in _cancel_flags:
                 return
@@ -493,6 +574,11 @@ class DeliveryService:
                     reason=str(exc),
                     message=f"平台 {platform_id} 触发投递限制，已自动放缓投递速度",
                 )
+                if platform_id != "mock_platform" or attempt + 1 >= attempts:
+                    record_repo.update_status(record.record_id,DeliveryStatus.failed,datetime.now(),
+                                              failure_reason="已受平台限制，暂停并请人工核实")
+                    self._session.commit()
+                    return
                 await asyncio.sleep(RATE_LIMIT_PAUSE_SECONDS)
                 continue
             except Exception as exc:  # noqa: BLE001
@@ -506,6 +592,11 @@ class DeliveryService:
                     reason=str(exc),
                     attempt=attempt + 1,
                 )
+                if platform_id != "mock_platform":
+                    record_repo.update_status(record.record_id, DeliveryStatus.unverified, datetime.now(),
+                                              failure_reason="未取得确定回执，请到平台核对后手动更正")
+                    self._session.commit()
+                    return
                 if attempt < attempts - 1:
                     await asyncio.sleep(backoffs[min(attempt, len(backoffs) - 1)])
                     continue
@@ -518,6 +609,13 @@ class DeliveryService:
                 self._session.commit()
                 return
             now = datetime.now()
+            outcome = getattr(result,"outcome","")
+            if outcome in {"unverified","contacted","messaged"}:
+                record_repo.update_status(record.record_id, DeliveryStatus(outcome), now,
+                    platform_record_ref=result.platform_record_ref, failure_reason=result.failure_reason)
+                self._session.commit()
+                inc_delivery_attempt(platform_id, outcome)
+                return
             if result.success is False:
                 record_repo.update_status(
                     record.record_id,
@@ -554,22 +652,24 @@ class DeliveryService:
             return
 
     @staticmethod
-    def _read_final_greeting(task_id: str, position_id: str) -> str | None:
-        """读取该职位最终招呼语（编辑版 > AI 生成版 > None）。
-
-        独立会话毫秒级同步读取；AI 组件不可用/异常时返回 None，
-        适配器内部固定模板兜底（与既有行为一致，不改投递成功/失败判定）。
-        """
+    def _read_final_greeting(task_id: str, position_id: str, platform_id: str) -> tuple[str | None, str]:
+        """发送与分组取同一份结果，统计表只保留来源和版本摘要。"""
+        if platform_id not in {"boss_zhipin", "mock_platform"}:
+            return None, "不适用"
         try:
-            session = get_database().session()
-            try:
-                from app.ai.greeting.service import GreetingService
+            from app.ai.greeting.service import GreetingService
 
-                return GreetingService(session).final_greeting(task_id, position_id)
-            finally:
-                session.close()
-        except Exception:  # noqa: BLE001
-            return None
+            with get_database().session() as session:
+                items = GreetingService(session).list_for_task(task_id, position_id)
+            if items:
+                text, source = items[0]["text"], items[0]["source"]
+                if source == "template":
+                    return text, "默认模板"
+                label = {"edited": "手动编辑", "ai": "AI 生成"}[source]
+                return text, f"{label} · {hashlib.sha256(text.encode()).hexdigest()[:8]}"
+        except Exception as exc:
+            logger.warning("final_greeting_read_failed", position_id=position_id, error_type=type(exc).__name__)
+        return None, "适配器兜底"
 
     @staticmethod
     def _log_skip(records: list[DeliveryRecord], message: str) -> int:

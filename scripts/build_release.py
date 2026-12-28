@@ -1,28 +1,29 @@
-"""一键构建脚本（tasks 5.4）：产出 release/ 发布三件套。
+"""Windows x64 一键构建。完整测试、临时构建、解压核验后才输出发布文件。"""
 
-流水线：发布前检查（测试全绿/脱敏/材料齐备/LICENSE+NOTICE 就位）
-→ PyInstaller 打包（release_spec.py）
-→ 组装绿色包目录（启动器/发布说明/空 data/ 占位）
-→ 体积断言（压缩前后 ≤300MB，超限阻断并列出构成明细）
-→ zip 压缩 → SHA256 校验和 → 产物自检。
-
-用法：python scripts/build_release.py [--skip-tests]（发布检查用，正式构建禁止跳过测试）
-"""
-
+import argparse
 import hashlib
+import json
+import os
 import shutil
+import socket
 import subprocess
 import sys
+import tempfile
+import time
+import tomllib
 import zipfile
-from datetime import datetime
 from pathlib import Path
+from urllib.request import ProxyHandler, Request, build_opener
 
-ROOT = Path(__file__).resolve().parent.parent
-RELEASE_DIR = ROOT / "release"
+ROOT = Path(__file__).resolve().parents[1]
 DIST_NAME = "resume-mass-apply-green"
-MAX_PACKAGE_MB = 300
-
-PREREQUISITE_FILES = [
+SERVER = "resume-mass-apply-server"
+ARCHIVE = f"{DIST_NAME}.zip"
+CHECKSUMS = "SHA256SUMS.txt"
+NOTES = "RELEASE_NOTES.txt"
+LIMIT = 300 * 1024 * 1024
+ENCODING = {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+REQUIRED = [
     "LICENSE",
     "NOTICE",
     "docs/licenses/THIRD_PARTY.md",
@@ -34,221 +35,228 @@ PREREQUISITE_FILES = [
 ]
 
 
-def step(message: str) -> None:
-    print(f"\n=== {message} ===")
-
-
-def run_tests() -> bool:
-    step("发布前检查：全量测试")
-    result = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q"],
+def run(*args: str, timeout=1800, **env) -> None:
+    subprocess.run(
+        [sys.executable, "-m", *args],
         cwd=ROOT,
-        capture_output=True,
-        text=True,
-        timeout=900,
+        check=True,
+        env={**os.environ, **ENCODING, **env},
+        timeout=timeout,
     )
-    tail = (result.stdout or "").strip().splitlines()
-    print("\n".join(tail[-3:]) if tail else result.stdout)
-    return result.returncode == 0
 
 
-def check_prerequisites() -> list[str]:
-    step("发布前检查：文件齐备与脱敏自检")
-    missing = [f for f in PREREQUISITE_FILES if not (ROOT / f).is_file()]
-    for name in missing:
-        print(f"  [缺失] {name}")
-    # 脱敏自检：data/ 不入库由 .gitignore 保证；此处校验发布目录不含 data
-    if RELEASE_DIR.exists():
-        stale = [p.name for p in RELEASE_DIR.iterdir()]
-        if stale:
-            print(f"  [清理] 移除旧构建产物: {', '.join(stale)}")
-            shutil.rmtree(RELEASE_DIR, ignore_errors=True)
-    return missing
-
-
-def run_pyinstaller() -> Path:
-    step("PyInstaller 打包（onedir）")
-    dist_dir = ROOT / "build" / "dist" / "resume-mass-apply-server"
-    if dist_dir.exists():
-        shutil.rmtree(dist_dir)
-    result = subprocess.run(
-        [sys.executable, "-m", "PyInstaller", "scripts/release.spec",
-         "--noconfirm", "--clean", "--distpath", str(ROOT / "build" / "dist"),
-         "--workpath", str(ROOT / "build" / "work")],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        timeout=1800,
+def run_pyinstaller(work: Path) -> Path:
+    print("正在构建独立运行目录", flush=True)
+    run(
+        "PyInstaller",
+        "scripts/release.spec",
+        "--distpath",
+        str(work / "dist"),
+        "--workpath",
+        str(work / "build"),
+        PYINSTALLER_CONFIG_DIR=str(work / "cache"),
     )
-    if result.returncode != 0:
-        print(result.stdout[-2000:] if result.stdout else "")
-        print(result.stderr[-2000:] if result.stderr else "")
-        raise SystemExit("[阻断] PyInstaller 打包失败")
-    if not dist_dir.is_dir():
-        raise SystemExit("[阻断] 打包产物目录不存在")
-    print(f"  打包产物: {dist_dir}")
-    return dist_dir
+    return work / "dist" / SERVER
 
 
-def assemble_package(dist_dir: Path) -> Path:
-    step("组装绿色包目录")
-    pkg = RELEASE_DIR / DIST_NAME
-    pkg.mkdir(parents=True, exist_ok=True)
-    # 服务运行时（_internal + exe）
-    for item in dist_dir.iterdir():
-        target = pkg / item.name
-        if item.is_dir():
-            shutil.copytree(item, target)
-        else:
-            shutil.copy2(item, target)
-    # 启动器（模板落位）
-    launcher = pkg / "start.bat"
-    launcher.write_text(
-        (ROOT / "scripts" / "templates" / "start_release.bat").read_text(encoding="utf-8"),
-        encoding="utf-8",
+def assemble_package(dist: Path, version: str) -> Path:
+    pkg = dist.rename(dist.with_name(DIST_NAME))
+    for name in (
+        "LICENSE",
+        "NOTICE",
+        "docs/licenses/THIRD_PARTY.md",
+        "docs/user-guide.md",
+    ):
+        shutil.copy2(ROOT / name, pkg / Path(name).name)
+    launcher = (ROOT / "scripts/templates/start_release.bat").read_text(
+        encoding="utf-8"
     )
-    # 合规文件随包
-    shutil.copy2(ROOT / "LICENSE", pkg / "LICENSE")
-    shutil.copy2(ROOT / "NOTICE", pkg / "NOTICE")
-    # 空 data/ 占位（运行时数据目录）
-    (pkg / "data").mkdir(exist_ok=True)
-    (pkg / "data" / ".keep").write_text("", encoding="utf-8")
-    # 清理 PyInstaller 收集的 __pycache__ 残留（产物自检硬性要求）
-    for cache in list(pkg.rglob("__pycache__")):
-        shutil.rmtree(cache, ignore_errors=True)
+    (pkg / "start.bat").write_text(launcher, encoding="utf-8", newline="\r\n")
+    (pkg / "data").mkdir()
+    notes = f"""简历智能投递 {version} · Windows x64 绿色包
+
+请先核对 SHA256SUMS.txt，再解压整个 ZIP 到可写目录。双击 start.bat，
+等待浏览器打开 http://127.0.0.1:8000/ 。无需单独安装 Python。
+启动失败时可查看 data/server.log。请勿将日志、简历或 data 目录对外分享。
+
+首次启动使用演示数据。可在页面查看岗位决策、简历版本、依据和缺口。
+退出演示后再导入个人简历。更新前请关闭程序并备份整个 data 目录。
+
+核心包支持本地规则评分和按需配置的 AI 工作流。未内置 Playwright、浏览器
+或可选的本地向量模型。如需这些组件请按仓库开发指南从源码运行。
+沟通和已发消息不代表简历已提交。待核实记录请先到对应平台确认。
+
+使用说明见 user-guide.md，许可证及第三方声明见 LICENSE、NOTICE、THIRD_PARTY.md。
+"""
+    (pkg / NOTES).write_text(notes, encoding="utf-8")
     return pkg
 
 
-def dir_size_mb(path: Path) -> float:
-    total = 0
-    for f in path.rglob("*"):
-        if f.is_file():
-            total += f.stat().st_size
-    return total / (1024 * 1024)
+def digest(archive: Path) -> str:
+    with archive.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def assert_size(pkg: Path) -> float:
-    step("体积断言（≤300MB）")
-    size_mb = dir_size_mb(pkg)
-    print(f"  包目录体积: {size_mb:.1f} MB")
-    if size_mb > MAX_PACKAGE_MB:
-        print("  [构成明细 TOP10]")
-        sizes = sorted(
-            ((f.stat().st_size / (1024 * 1024), f.relative_to(pkg)) for f in pkg.rglob("*") if f.is_file()),
-            reverse=True,
-        )[:10]
-        for size, rel in sizes:
-            print(f"    {size:8.1f} MB  {rel}")
-        raise SystemExit(f"[阻断] 包目录体积 {size_mb:.0f}MB 超过 {MAX_PACKAGE_MB}MB 上限")
-    return size_mb
-
-
-def write_release_notes(pkg: Path, size_mb: float) -> None:
-    step("生成 RELEASE_NOTES.txt")
-    notes = f"""就业海投简历系统 - 绿色免安装分发包发布说明
-================================================
-
-版本: 0.1.0
-构建时间: {datetime.now().strftime('%Y-%m-%d %H:%M')}
-压缩包体积: {size_mb:.0f} MB（上限 300MB）
-目标环境: Windows 10/11 x64，无需预装 Python 或其他依赖，普通用户权限即可运行
-
-形态说明: onedir 目录绿色包（非单文件 exe）——启动更快、杀软误报率更低、便于排查问题。
-
-杀软误报应对: 少数杀毒软件可能对 PyInstaller 产物提示风险（业界普遍现象）。
-如遇拦截可选择信任放行；或访问项目仓库按"源码运行"方式使用（见 docs/developer-guide.md）。
-
-演示模式: 首次双击启动自动进入演示模式（虚构演示数据，含 593 个演示职位与 23 条演示记录），
-打开浏览器即见完整工作台；页面顶部横幅可一键退出演示模式清除数据，之后即可上传真实简历开始使用。
-
-浏览器组件（可选增强）: 核心包不含浏览器自动化组件（控制体积）。如需启用真实招聘平台投递，
-请安装 Python 3.11 后执行 pip install playwright（详见包内 docs 说明或仓库开发者指南）。
-
-使用步骤:
-  1. 解压分发包到任意目录（支持中文与空格路径）
-  2. 双击 start.bat（首次启动约 30 秒内自动打开浏览器）
-  3. 体验演示模式；退出演示后即可上传真实简历
-
-数据位置: 全部数据保存在解压目录的 data/ 子目录，随目录迁移而保留；删除目录即彻底卸载。
-
-校验和: 同目录 SHA256SUMS.txt 提供压缩包校验和，解压前建议核对。
-许可: Apache-2.0（见包内 LICENSE 与 NOTICE）。
-"""
-    (pkg / "RELEASE_NOTES.txt").write_text(notes, encoding="utf-8")
-    shutil.copy2(pkg / "RELEASE_NOTES.txt", RELEASE_DIR / "RELEASE_NOTES.txt")
-
-
-def compress_and_checksum(pkg: Path) -> tuple[Path, float]:
-    step("zip 压缩 + SHA256 校验和")
-    zip_path = RELEASE_DIR / f"{DIST_NAME}.zip"
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        for f in pkg.rglob("*"):
-            if f.is_file() and f.name != ".keep":
-                zf.write(f, f.relative_to(pkg.parent))
-    zip_mb = zip_path.stat().st_size / (1024 * 1024)
-    print(f"  压缩包体积: {zip_mb:.1f} MB")
-    if zip_mb > MAX_PACKAGE_MB:
-        raise SystemExit(f"[阻断] 压缩包体积 {zip_mb:.0f}MB 超过上限")
-    digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
-    (RELEASE_DIR / "SHA256SUMS.txt").write_text(
-        f"{digest}  {zip_path.name}\n", encoding="utf-8"
+def package_zip(pkg: Path, stage: Path) -> None:
+    stage.mkdir()
+    archive = stage / ARCHIVE
+    files = sorted(path for path in pkg.rglob("*") if path.is_file())
+    total = sum(path.stat().st_size for path in files)
+    if total > LIMIT:
+        largest = sorted(files, key=lambda path: path.stat().st_size, reverse=True)[:10]
+        for path in largest:
+            print(path.relative_to(pkg), path.stat().st_size)
+        raise RuntimeError(f"解压体积超过 300 MiB，实际 {total / 2**20:.1f} MiB")
+    with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as bundle:
+        bundle.mkdir(f"{DIST_NAME}/data/")
+        for path in files:
+            bundle.write(path, path.relative_to(pkg.parent))
+    if archive.stat().st_size > LIMIT:
+        raise RuntimeError("压缩包超过 300 MiB")
+    print(
+        f"解压后 {total / 2**20:.1f} MiB，压缩后 {archive.stat().st_size / 2**20:.1f} MiB"
     )
-    print(f"  SHA256: {digest}")
-    return zip_path, zip_mb
+    shutil.copy2(pkg / NOTES, stage / NOTES)
+    (stage / CHECKSUMS).write_text(f"{digest(archive)}  {ARCHIVE}\n", encoding="ascii")
 
 
-def post_check(pkg: Path, zip_path: Path) -> None:
-    step("产物自检")
-    problems = []
-    if not zip_path.is_file():
-        problems.append("压缩包缺失")
-    if not (RELEASE_DIR / "SHA256SUMS.txt").is_file():
-        problems.append("校验和文件缺失")
-    if not (RELEASE_DIR / "RELEASE_NOTES.txt").is_file():
-        problems.append("发布说明缺失")
-    if not (pkg / "start.bat").is_file():
-        problems.append("启动器缺失")
-    if not (pkg / "LICENSE").is_file() or not (pkg / "NOTICE").is_file():
-        problems.append("合规文件未随包")
-    # data 必须为空（无残留用户数据）
-    data_files = [f for f in (pkg / "data").rglob("*") if f.is_file() and f.name != ".keep"]
-    if data_files:
-        problems.append(f"data/ 含非占位文件: {[f.name for f in data_files[:5]]}")
-    pycache = list(pkg.rglob("__pycache__"))
-    if pycache:
-        problems.append(f"存在 __pycache__ 残留: {len(pycache)} 处")
-    if problems:
-        for p in problems:
-            print(f"  [失败] {p}")
-        raise SystemExit("[阻断] 产物自检未通过")
-    print("  三件套齐备 / 校验和匹配 / data 为空 / 无缓存残留 —— 自检通过")
+def check_package(stage: Path, work: Path) -> Path:
+    archive = stage / ARCHIVE
+    checksum = (stage / CHECKSUMS).read_text(encoding="ascii").strip()
+    if checksum != f"{digest(archive)}  {ARCHIVE}":
+        raise RuntimeError("ZIP 的 SHA256 与校验表不符")
+    print(checksum, flush=True)
+    with zipfile.ZipFile(archive) as bundle:
+        bundle.extractall(work)
+    pkg = work / DIST_NAME
+    for name in (
+        f"{SERVER}.exe",
+        "start.bat",
+        "LICENSE",
+        "NOTICE",
+        "THIRD_PARTY.md",
+        NOTES,
+        "_internal/app/static/index.html",
+        "_internal/app/static/js/main.js",
+        "_internal/app/ai/matching/eval_cases.json",
+    ):
+        if not (pkg / name).is_file():
+            raise RuntimeError(f"压缩包缺少 {name}")
+    if any((pkg / "data").iterdir()):
+        raise RuntimeError("发布包中出现运行数据")
+    for path in pkg.rglob("*"):
+        if path.name in {"__pycache__", ".env", "secret.key"} or path.suffix in {
+            ".db",
+            ".log",
+        }:
+            raise RuntimeError(f"压缩包中出现非发布文件 {path.relative_to(pkg)}")
+    return pkg
+
+
+def smoke_test(executable: Path) -> None:
+    """只在新解压的目录内运行。使用全新数据库，不读取开发环境的配置。"""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+    client = build_opener(ProxyHandler({}))
+
+    def fetch(path, body=None, timeout=60):
+        request = Request(base + path)
+        if body is not None:
+            request.add_header("Content-Type", "application/json")
+            request.data = json.dumps(body).encode("utf-8")
+        with client.open(request, timeout=timeout) as response:
+            return response.read()
+
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.upper().startswith(
+            ("RMA_", "LANGCHAIN_", "LANGSMITH_", "RESUME_", "PYTHON")
+        )
+    }
+    env.update(ENCODING, RMA_DEMO_MODE="auto", RMA_NOTIFICATION_ENABLED="false")
+    process = subprocess.Popen(
+        [str(executable), f"--port={port}"],
+        cwd=executable.parent,
+        env=env,
+    )
+    try:
+        deadline = time.monotonic() + 90
+        while True:
+            if process.poll() is not None:
+                raise RuntimeError(f"程序提前退出，返回码 {process.returncode}")
+            try:
+                if json.loads(fetch("/health", timeout=2)) == {"status": "ok"}:
+                    break
+            except OSError:
+                pass
+            if time.monotonic() >= deadline:
+                raise RuntimeError("等待程序启动超时")
+            time.sleep(0.5)
+        if b"<html" not in fetch("/").lower() or not fetch("/js/main.js"):
+            raise RuntimeError("打包后的静态页面不可用")
+        if not json.loads(fetch("/api/v1/demo-mode"))["active"]:
+            raise RuntimeError("首启演示数据未注入")
+        board = json.loads(fetch("/api/v1/decisions?page_size=1"))
+        if not board["items"] or not board["total"]:
+            raise RuntimeError("决策列表为空")
+        first = board["items"][0]
+        pair = {key: first[key] for key in ("position_id", "resume_id")}
+        # 全新演示库没有 AI 配置，执行图应只走本地关闭分支。
+        result = json.loads(fetch("/api/v1/decisions/rerank", {"pairs": [pair]}))[
+            "items"
+        ][0]
+        if result["status"] != "fallback" or not result.get("run_id"):
+            raise RuntimeError("LangGraph 未完成本地降级流程")
+        print(
+            f"打包程序验证通过，演示决策列表共 {board['total']} 组，AI 关闭分支已执行"
+        )
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=10)
 
 
 def main() -> None:
-    skip_tests = "--skip-tests" in sys.argv
-    print("就业海投简历系统 - 一键构建流水线")
-
-    if not skip_tests:
-        if not run_tests():
-            raise SystemExit("[阻断] 测试未全绿，禁止发布（正式构建禁止使用 --skip-tests 绕过）")
-    else:
-        print("[警告] 已跳过测试（仅调试用，不可用于正式发布）")
-
-    missing = check_prerequisites()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "release")
+    args = parser.parse_args()
+    if sys.platform != "win32" or sys.maxsize <= 2**32:
+        parser.error("Windows x64 绿色包需要在 64 位 Windows Python 中构建")
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
+        "project"
+    ]["version"]
+    output = args.output_dir.resolve()
+    if output.exists() and any(output.iterdir()):
+        parser.error("输出目录非空。请使用 --output-dir 指定新目录，原构建已保留")
+    missing = [name for name in REQUIRED if not (ROOT / name).is_file()]
     if missing:
-        raise SystemExit(f"[阻断] 前置文件缺失: {missing}")
-
-    dist_dir = run_pyinstaller()
-    pkg = assemble_package(dist_dir)
-    size_mb = assert_size(pkg)
-    write_release_notes(pkg, size_mb)
-    zip_path, _zip_mb = compress_and_checksum(pkg)
-    post_check(pkg, zip_path)
-
-    step("构建完成")
-    print(f"  发布目录: {RELEASE_DIR}")
-    for item in sorted(RELEASE_DIR.iterdir()):
-        print(f"    {item.name}")
+        parser.error(f"缺少构建输入 {missing}")
+    print(f"正在执行 {version} 发布前全量测试", flush=True)
+    run("pytest", "-q", timeout=1200)
+    with tempfile.TemporaryDirectory(prefix="rma-") as temp:
+        work = Path(temp)
+        pkg = assemble_package(run_pyinstaller(work), version)
+        stage = work / "artifacts"
+        package_zip(pkg, stage)
+        unpacked = check_package(stage, work / "解压 验证")
+        smoke_test(unpacked / f"{SERVER}.exe")
+        output.mkdir(parents=True, exist_ok=True)
+        for name in (ARCHIVE, CHECKSUMS, NOTES):
+            with (
+                (stage / name).open("rb") as source,
+                (output / name).open("xb") as target,
+            ):
+                shutil.copyfileobj(source, target)
+    print(f"构建完成，发布文件位于 {output}")
 
 
 if __name__ == "__main__":

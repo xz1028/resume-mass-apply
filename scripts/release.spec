@@ -1,79 +1,83 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PyInstaller spec（tasks 5.2）：onedir 目录形态（design 决策 D1）。
-#
-# 排除 playwright 及关联包（核心包体积控制，浏览器组件分层可选，决策 D5）；
-# add-data 收集静态前端、演示数据白名单三 JSON、LICENSE、NOTICE；
-# frozen 形态下静态目录与白名单资源经 sys._MEIPASS 可达
-# （loader._data_dir 与 StaticFiles 均已兼容该路径）。
-#
-# 锁定 PyInstaller 版本注释（可重复构建）：PyInstaller 6.x onedir。
+"""PyInstaller 6 onedir。只收集声明的应用资源，不复制运行数据或本机模型。"""
 
-import os
+from pathlib import Path
 
-block_cipher = None
+from PyInstaller.utils.hooks import (
+    collect_data_files,
+    collect_submodules,
+    copy_metadata,
+)
 
-import os
-
-ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
-
+root = Path(SPECPATH).parent
 datas = [
-    (os.path.join(ROOT, "app", "static"), "app/static"),
-    (os.path.join(ROOT, "app", "platforms", "demo_data"), "app/platforms/demo_data"),
-    (os.path.join(ROOT, "LICENSE"), "."),
-    (os.path.join(ROOT, "NOTICE"), "."),
+    (str(root / "app/platforms/demo_data/resume.pdf"), "app/platforms/demo_data"),
+    (str(root / "app" / "static"), "app/static"),
+    (str(root / "app" / "ai" / "matching" / "eval_cases.json"), "app/ai/matching"),
 ]
+for name in ("companies", "city_salary", "industry_roles"):
+    datas.append(
+        (
+            str(root / "app/platforms/demo_data" / f"{name}.json"),
+            "app/platforms/demo_data",
+        )
+    )
 
-excludes = [
-    "playwright",
-    "playwright._impl",
-    "greenlet",
-    "pytest",
-    "pytest_asyncio",
-    # 环境中存在但本项目不需要的重型依赖（体积控制）
-    "numpy",
-    "scipy",
-    "llvmlite",
-    "numba",
-    "PIL",
+# APScheduler 根据 entry_points 加载触发器，LangChain 的多个入口使用惰性导入。
+for distribution in (
+    "APScheduler",
+    "langgraph",
+    "langgraph-checkpoint",
+    "langgraph-sdk",
+    "langgraph-prebuilt",
+    "langchain-core",
+    "langsmith",
+):
+    datas += copy_metadata(distribution)
+
+datas += collect_data_files("docx")
+datas += collect_data_files("langchain_core")
+hiddenimports = [
+    "app.ai.matching.workflow",
+    "apscheduler.triggers.interval",
+    "apscheduler.executors.pool",
+    "apscheduler.jobstores.memory",
+    "uvicorn.loops.asyncio",
+    "uvicorn.protocols.http.h11_impl",
+    "uvicorn.lifespan.on",
+    "sqlalchemy.dialects.sqlite.pysqlite",
 ]
+for package in ("langgraph", "langchain_core", "apscheduler.triggers"):
+    hiddenimports += collect_submodules(package)
 
 a = Analysis(
-    [os.path.join(ROOT, "scripts", "run_server.py")],
-    pathex=[ROOT],
-    binaries=[],
+    [str(root / "scripts" / "run_server.py")],
+    pathex=[str(root)],
     datas=datas,
-    hiddenimports=["app.main"],
-    hookspath=[],
-    hooksconfig={},
-    runtime_hooks=[],
-    excludes=excludes,
-    win_no_prefer_redirects=False,
-    win_private_assemblies=False,
-    cipher=block_cipher,
-    noarchive=False,
+    hiddenimports=hiddenimports,
+    excludes=[
+        "playwright",
+        "sentence_transformers",
+        "torch",
+        "transformers",
+        "fitz", "pymupdf", "pymupdf_layout",
+        "pymupdf4llm",
+        "onnxruntime",
+        "numpy",
+        "scipy",
+        "PIL",
+        "pytest",
+        "pytest_asyncio",
+    ],
 )
-pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
-
+pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
     [],
     exclude_binaries=True,
     name="resume-mass-apply-server",
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=False,
     console=True,
-    disable_windowed_traceback=False,
-)
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.zipfiles,
-    a.datas,
-    strip=False,
     upx=False,
-    upx_exclude=[],
-    name="resume-mass-apply-server",
 )
+coll = COLLECT(exe, a.binaries, a.datas, name="resume-mass-apply-server", upx=False)

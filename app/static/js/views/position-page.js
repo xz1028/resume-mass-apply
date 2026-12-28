@@ -111,7 +111,8 @@ const PositionPage = {
     async function startAiEnhancement() {
       stopAiPolling();
       const status = (store.aiStatus && store.aiStatus.state) || 'off';
-      if (status !== 'ready') return;
+      if (status !== 'ready') {showToast('请先启用 AI 模型','failure');return;}
+      if(!window.confirm('按 AI 隐私设置向当前模型发送默认简历与前 50 项岗位文本，可能产生费用。继续？')) return;
       try {
         const task = await createAiMatchingTask(50);
         if (task.status === 'rejected') {
@@ -201,7 +202,7 @@ const PositionPage = {
         recommendState.message = data.message || '';
         recommendState.loaded = true;
         recommendState.phase = recommendState.items.length > 0 ? 'ready' : 'empty';
-        startAiEnhancement();
+        aiState.scores = {}; aiState.reasons = {};
       } catch (e) {
         if (e && e.name === 'AbortError') return;
         if (e && e.code === 40401) {
@@ -326,7 +327,7 @@ const PositionPage = {
       viewMode, filters,
       positionsState, onFilterInput, onPageChange, loadPositions,
       recommendState, loadRecommendations, switchView,
-      aiState, aiCount, aiBanner, effectiveScoreOf, hasAiScore, sortedRecommendItems,
+      startAiEnhancement, aiState, aiCount, aiBanner, effectiveScoreOf, hasAiScore, sortedRecommendItems,
       thresholdForm, savingThreshold, saveThreshold,
       selected, selectedCount, toggleSelect, creatingTask, startBatchApply,
       blacklistTarget, askBlacklistCompany, askBlacklistKeyword, confirmBlacklist,
@@ -343,6 +344,7 @@ const PositionPage = {
         <div class="card-title">
           <div class="row">
             <button :class="['btn', viewMode === 'positions' ? 'btn-primary' : '']" @click="switchView('positions')">全部职位</button>
+            <button class="btn" @click="navigate('#/decisions')">多简历选岗</button>
             <button :class="['btn', viewMode === 'recommend' ? 'btn-primary' : '']" @click="switchView('recommend')">智能推荐</button>
           </div>
           <div class="row">
@@ -474,6 +476,7 @@ const PositionPage = {
         </template>
 
         <template v-else>
+          <button v-if="recommendState.items.length" class="btn" @click="startAiEnhancement">AI 评分前 50 项</button>
           <div v-if="aiBanner" class="banner banner-warn">{{ aiBanner }}</div>
           <div v-else-if="aiState.active && aiCount > 0 && aiState.status !== 'completed'" class="banner banner-info">
             AI 评分进行中：已完成 {{ aiCount }} 个职位，评分将自动刷新与重排序

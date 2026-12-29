@@ -1,7 +1,7 @@
 /**
  * 应用入口：创建 Vue 应用、注册路由、挂载；启动健康探测与首页判定。
  * - 探测失败 → 连接失败页（不进入任何功能页面）
- * - 探测成功 → 并行拉取简历与平台信号；无简历 → 简历管理页，否则 → 职位推荐页
+ * - 探测成功 → 并行拉取简历与平台信号；无简历进入简历管理，已有简历进入工作台
  */
 
 const { createApp, computed: vueComputed } = Vue;
@@ -22,10 +22,6 @@ const App = {
     const currentView = vueComputed(() => routeTable[currentRoute.value] || ResumePage);
     const aiState = vueComputed(() => (store.aiStatus ? store.aiStatus.state : ''));
 
-    function onChangeNav(path) {
-      navigate(path);
-    }
-
     function onRetryConnection() {
       boot();
     }
@@ -39,7 +35,6 @@ const App = {
       currentView,
       toasts,
       dismissToast,
-      onChangeNav,
       onRetryConnection,
     };
   },
@@ -53,11 +48,14 @@ const App = {
       <p>正在连接本地服务，请稍候…</p>
     </div>
     <div v-else class="app-shell">
-      <demo-banner></demo-banner>
-      <global-nav :current="currentRoute" :alert="authAlert" :ai-state="aiState" @change="onChangeNav"></global-nav>
-      <main class="app-content">
-        <component :is="currentView" :key="currentRoute"></component>
-      </main>
+
+      <global-nav :current="currentRoute" :alert="authAlert" :ai-state="aiState"></global-nav>
+      <div class="app-workspace">
+        <demo-banner></demo-banner>
+        <main class="app-content" :data-page="currentRoute.slice(2)">
+          <component :is="currentView" :key="currentRoute"></component>
+        </main>
+      </div>
       <div class="toast-container">
         <toast
           v-for="t in toasts"
@@ -76,17 +74,20 @@ async function boot() {
   store.connectionState = 'checking';
   try {
     await checkHealth();
-    store.connectionState = 'online';
-    await refreshGlobalSignals();
+    await Promise.all([refreshGlobalSignals(), loadPreferences()]);
     if (!location.hash) {
-      navigate(store.resumeCount === 0 ? '#/resumes' : '#/positions');
+      currentRoute.value = store.resumeCount === 0 ? '#/resumes' : '#/home';
+      history.replaceState(null, '', currentRoute.value);
     }
+    store.connectionState = 'online';
   } catch (e) {
     store.connectionState = 'offline';
   }
 }
 
+Vue.watch(currentRoute, () => window.scrollTo(0, 0));
 registerRoutes([
+  { path: '#/home', view: HomePage },
   { path: '#/decisions', view: DecisionPage },
   { path: '#/resumes', view: ResumePage },
   { path: '#/positions', view: PositionPage },
@@ -98,5 +99,6 @@ registerRoutes([
 ]);
 
 const app = createApp(App);
+app.component('UiIcon', UiIcon);
 app.mount('#app');
 boot();

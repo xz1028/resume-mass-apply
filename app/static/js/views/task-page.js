@@ -152,6 +152,9 @@ const TaskPage = {
       confirming.value = true;
       try {
         await confirmDeliveryTask(confirmView.value.task.task_id);
+        for (const target of confirmView.value.checklist.targets) {
+          shortlist.delete(target.position_id);
+        }
         addTaskId(confirmView.value.task.task_id);
         showToast('投递任务已确认，开始执行');
         stopGreetingsPolling();
@@ -347,7 +350,8 @@ const TaskPage = {
     };
   },
   template: `
-    <div>
+    <div class="task-page">
+      <header class="page-head"><div><h1>投递任务</h1><p>先核对职位、简历和平台，确认后才会执行。</p></div></header>
       <!-- 投递清单确认视图 -->
       <div v-if="confirmView" class="card">
         <div class="card-title">投递清单确认</div>

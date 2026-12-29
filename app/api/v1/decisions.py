@@ -17,6 +17,7 @@ router = APIRouter(prefix="/api/v1/decisions", tags=["decisions"])
 def board(
     query: str = "",
     resume_id: str | None = None,
+    saved_only: bool = False,
     strict: bool = False,
     hide_agencies: bool = False,
     page: int = Query(1, ge=1),
@@ -29,6 +30,7 @@ def board(
         user_id,
         query=query,
         resume_id=resume_id,
+        saved_only=saved_only,
         strict=strict,
         hide_agencies=hide_agencies,
         page=page,

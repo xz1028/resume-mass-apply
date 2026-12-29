@@ -6,7 +6,16 @@ const RecordPage = {
     const { reactive, computed, onMounted, onUnmounted } = Vue;
 
     /* ---------- 记录列表（独立 ViewState） ---------- */
-    const filters = reactive({ status: '', platform: '', since: '' });
+    const panel = Vue.ref('list');
+    const lanes = computed(() => [
+      ['待确认', ['pending','unverified','failed']],
+      ['已发出', ['contacted','messaged','delivered','viewed','no_reply']],
+      ['有进展', ['replied','interview_invited','offer']],
+      ['已结束', ['rejected','expired']],
+    ].map(([title,statuses]) => ({title, items: recordsState.items.filter(r=>statuses.includes(r.status))})));
+    const filters = reactive({ status: workspace.recordStatus, platform: '', since: workspace.recordSince });
+    workspace.recordStatus = '';
+    workspace.recordSince = '';
     const recordsState = reactive({
       phase: 'loading', items: [], total: 0, page: 1, pageSize: 50,
     });
@@ -148,7 +157,14 @@ const RecordPage = {
     });
 
     return {
-      cohort, groups, correction, correct, loadOutcomes,
+      async openRecord(id) {
+        panel.value = 'list';
+        await Vue.nextTick();
+        const row = document.getElementById('record-'+id);
+        row?.scrollIntoView({block:'center'});
+        row?.querySelector('.correct-record')?.focus({preventScroll:true});
+      },
+      panel, lanes, cohort, groups, correction, correct, loadOutcomes,
       filters, recordsState, loadRecords, onFilterChange, onPageChange, STATUS_OPTIONS,
       statsState, loadStats, statusDistItems, platformDistText, trendBars,
       matchState, loadMatching, percent, stageLabels, failureLabels,
@@ -158,7 +174,13 @@ const RecordPage = {
     };
   },
   template: `
-    <div>
+    <div class="record-page">
+      <header class="page-head"><div><h1>投递追踪</h1><p>按阶段跟进进展，核对真实反馈。更正记录不会重新投递。</p></div></header>
+      <div class="segments record-tabs">
+        <button v-for="[key,label] in [['list','记录明细'],['board','进度看板'],['stats','反馈与统计']]" :key="key"
+          :aria-pressed="panel===key" @click="panel=key">{{label}}</button>
+      </div>
+      <section v-show="panel==='stats'">
       <div class="card cohorts" v-if="cohort.data">
         <header class="board-title">
           <h2>求职反馈</h2>
@@ -261,15 +283,16 @@ const RecordPage = {
         </template>
       </div>
 
+      </section>
       <!-- 记录列表 -->
-      <div class="card">
+      <div class="card" v-show="panel!=='stats'">
         <div class="card-title">投递记录</div>
         <div class="row" style="margin-bottom:14px">
-          <select class="select" style="width:140px" v-model="filters.status" @change="onFilterChange">
+          <select class="select" style="width:140px" aria-label="记录状态" v-model="filters.status" @change="onFilterChange">
             <option v-for="opt in STATUS_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
           <input class="input" style="width:160px" v-model="filters.platform" placeholder="平台 ID" @input="onFilterChange">
-          <input class="input" style="width:160px" type="date" v-model="filters.since" @change="onFilterChange">
+          <input class="input" style="width:160px" type="date" aria-label="记录起始日期" v-model="filters.since" @change="onFilterChange">
         </div>
 
         <loading-skeleton v-if="recordsState.phase === 'loading'" :rows="6"></loading-skeleton>
@@ -285,13 +308,26 @@ const RecordPage = {
           @action="navigate('#/positions')"
         ></empty-state>
         <template v-else>
-          <div style="overflow-x:auto">
+          <div v-if="panel==='board'">
+            <p class="muted">本页 {{recordsState.items.length}} 条记录按阶段分组。点击卡片在明细中核实结果。</p>
+            <div class="kanban">
+              <section v-for="lane in lanes" :key="lane.title">
+                <b>{{lane.title}} · {{lane.items.length}}</b>
+                <button v-for="r in lane.items" :key="r.record_id" @click="openRecord(r.record_id)">
+                  <span :class="['badge','badge-'+deliveryStatusLabel(r.status).tone]">{{deliveryStatusLabel(r.status).label}}</span>
+                  <strong>{{r.position_title}}</strong>{{r.company}}
+                  <small>{{relativeTime(r.status_updated_at)}}</small>
+                </button>
+              </section>
+            </div>
+          </div>
+          <div v-else style="overflow-x:auto">
           <table class="table">
             <thead>
               <tr><th>职位名称</th><th>公司</th><th>平台</th><th>投递时间</th><th>当前状态</th><th>使用简历</th></tr>
             </thead>
             <tbody>
-              <tr v-for="r in recordsState.items" :key="r.record_id">
+              <tr v-for="r in recordsState.items" :key="r.record_id" :id="'record-'+r.record_id">
                 <td>{{ r.position_title }}</td>
                 <td>{{ r.company }}</td>
                 <td>{{ r.platform_id }}</td>

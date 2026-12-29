@@ -2,6 +2,12 @@
 
 面向开发者与二次贡献者的技术文档：源码运行、API 契约、适配器扩展、测试与目录结构。
 
+## 界面与回归
+
+沿用随包 Vue 3、CSS 变量和内联 SVG。GET /api/v1/workspace 读取当前用户的主题与收藏，PUT /api/v1/workspace/appearance 保存 system、light、dark，PUT /api/v1/workspace/bookmark 按 position_id 与 saved 更新收藏。决策接口支持 saved_only，在排序和分页之前按来源过滤。GET /api/v1/workspace/preview/{resume_id} 仅返回指定简历的本地解析结果，禁止缓存。
+
+在装有 Chrome 的开发环境运行 `python scripts/verify_workbench.py`。脚本只使用临时目录和模拟平台，覆盖 1360 与 390 像素宽度、主题持久化、系统主题变化、导航、来源收藏、分组清单、模拟确认与反馈。也可以设置 RMA_TEST_BROWSER 为 msedge 使用本机 Edge。
+
 ## 源码运行方式
 
 ```bash

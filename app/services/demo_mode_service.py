@@ -25,6 +25,7 @@ from app.domain.models import (
     TaskStatus,
 )
 from app.infra.logging import get_logger
+from app.domain.identity import position_pair
 from app.repositories.repos import (
     AuthorizationRepository,
     PositionRepository,
@@ -322,7 +323,12 @@ class DemoModeService:
                     pos_repo.delete_position(position.position_id)
                     cleared["positions"] += 1
 
-            SettingRepository(self._session).delete(DEMO_STATE_KEY)
+            settings_repo = SettingRepository(self._session)
+            saved_key = f"saved:{DEFAULT_USER_ID}"
+            saved = settings_repo.get(saved_key, [])
+            if saved:
+                settings_repo.set(saved_key, [key for key in saved if not position_pair(key)[1].startswith(DEMO_POSITION_PREFIX)])
+            settings_repo.delete(DEMO_STATE_KEY)
             self._session.commit()
             cleared["markers"] = 1
             logger.info("demo_mode_cleared", **cleared)

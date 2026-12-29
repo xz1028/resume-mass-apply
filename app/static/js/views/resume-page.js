@@ -173,12 +173,24 @@ const ResumePage = {
       }
     }
 
+    const reader = _ref(null), text = _ref(''), reading = _ref(false);
+    async function inspect(r) {
+      text.value = '';
+      reading.value = true;
+      reader.value.showModal();
+      try {
+        const data = await request('/api/v1/workspace/preview/'+encodeURIComponent(r.resume_id));
+        if (reader.value?.open) text.value = data.error || data.text;
+      } catch (e) { if (reader.value?.open) text.value = e.message; }
+      finally { reading.value = false; }
+    }
     _onMounted(() => {
       loadResumes();
       loadProfile();
     });
 
     return {
+      reader, text, reading, inspect, navigate,
       listPhase, resumes, listError, loadResumes,
       uploading, uploadProgress, uploadError, onFileChange,
       onSetDefault,
@@ -189,7 +201,8 @@ const ResumePage = {
     };
   },
   template: `
-    <div>
+    <div class="resume-page">
+      <header class="page-head"><div><h1>简历中心</h1><p>管理不同求职方向的版本，检查系统能读到哪些经历。</p></div></header>
       <div class="card">
         <div class="card-title">
           <span>简历档案</span>
@@ -245,6 +258,7 @@ const ResumePage = {
                     <button class="btn btn-sm" @click="cancelRename">取消</button>
                   </template>
                   <template v-else>
+                    <button class="btn btn-sm" :disabled="reading" @click="inspect(r)">解析预览</button>
                     <button v-if="!r.is_default" class="btn btn-sm" @click="onSetDefault(r)">设为默认</button>
                     <button class="btn btn-sm" @click="startRename(r)">重命名</button>
                     <button class="btn btn-sm btn-danger" @click="deleteTarget = r">删除</button>
@@ -293,6 +307,12 @@ const ResumePage = {
         </div>
       </div>
 
+      <dialog ref="reader" class="drawer" @close="text=''">
+        <header class="card-title">简历解析预览<button class="btn btn-sm" @click="reader.close()">关闭</button></header>
+        <p class="muted">核对联系方式、项目和技能是否完整。若有遗漏，建议上传带文字层的 PDF 或 DOCX。</p>
+        <pre>{{reading?'读取中…':text}}</pre>
+        <button class="btn btn-primary" @click="navigate('#/decisions')">查看岗位匹配与缺口</button>
+      </dialog>
       <modal
         v-if="deleteTarget"
         title="删除简历档案"

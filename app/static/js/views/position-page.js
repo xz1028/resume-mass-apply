@@ -329,7 +329,7 @@ const PositionPage = {
       recommendState, loadRecommendations, switchView,
       startAiEnhancement, aiState, aiCount, aiBanner, effectiveScoreOf, hasAiScore, sortedRecommendItems,
       thresholdForm, savingThreshold, saveThreshold,
-      selected, selectedCount, toggleSelect, creatingTask, startBatchApply,
+      showFilters:ref(false), selected, selectedCount, toggleSelect, creatingTask, startBatchApply,
       blacklistTarget, askBlacklistCompany, askBlacklistKeyword, confirmBlacklist,
       salaryText, relativeTime,
       hasResume, navigate,
@@ -339,7 +339,8 @@ const PositionPage = {
     };
   },
   template: `
-    <div>
+    <div class="position-page">
+      <header class="page-head"><div><h1>职位推荐</h1><p>浏览平台职位，批量勾选使用默认简历。逐岗选择简历请进入选岗助手。</p></div></header>
       <div class="card">
         <div class="card-title">
           <div class="row">
@@ -349,7 +350,7 @@ const PositionPage = {
           </div>
           <div class="row">
             <span class="muted">匹配阈值</span>
-            <input type="range" class="range-slider" min="0" max="100" step="5" v-model.number="thresholdForm">
+            <input aria-label="匹配阈值" type="range" class="range-slider" min="0" max="100" step="5" v-model.number="thresholdForm">
             <span class="match-score">{{ thresholdForm }}</span>
             <button class="btn btn-sm" :disabled="savingThreshold" @click="saveThreshold">
               {{ savingThreshold ? '保存中…' : '保存阈值' }}
@@ -358,63 +359,64 @@ const PositionPage = {
         </div>
 
         <div v-if="viewMode === 'positions'" class="filter-group">
-          <div class="filter-row">
+          <button class="btn narrow-filter" :aria-expanded="showFilters" @click="showFilters=!showFilters">{{showFilters?'收起条件':'展开筛选条件'}}</button>
+          <div class="filter-row" :class="{collapsed:!showFilters}">
             <span class="filter-label">城市</span>
             <div :class="['filter-chips', cityExpanded ? 'filter-grid' : '']">
-              <span
+              <button
                 v-for="c in visibleCityOptions"
                 :key="c.value || 'all'"
-                :class="['filter-chip', { active: filters.city === c.value }]"
+                :aria-pressed="filters.city === c.value" :class="['filter-chip', { active: filters.city === c.value }]"
                 @click="toggleCity(c)"
-              >{{ c.label }}</span>
-              <span class="filter-chip filter-toggle" @click="cityExpanded = !cityExpanded">
+              >{{ c.label }}</button>
+              <button class="filter-chip filter-toggle" :aria-expanded="cityExpanded" @click="cityExpanded = !cityExpanded">
                 {{ cityExpanded ? '收起' : '更多城市' }}
-              </span>
+              </button>
             </div>
           </div>
-          <div class="filter-row">
+          <div class="filter-row" :class="{collapsed:!showFilters}">
             <span class="filter-label">薪资</span>
             <div class="filter-chips">
-              <span
+              <button
                 v-for="t in salaryOptions"
                 :key="t.value || 'all'"
-                :class="['filter-chip', { active: filters.salary === t.value }]"
+                :aria-pressed="filters.salary === t.value" :class="['filter-chip', { active: filters.salary === t.value }]"
                 @click="toggleSalary(t)"
-              >{{ t.label }}</span>
+              >{{ t.label }}</button>
             </div>
           </div>
-          <div class="filter-row">
+          <div class="filter-row" :class="{collapsed:!showFilters}">
             <span class="filter-label">行业</span>
             <div class="filter-chips">
-              <span
+              <button
                 v-for="i in industryOptions"
                 :key="i.value || 'all'"
-                :class="['filter-chip', { active: filters.industry === i.value }]"
+                :aria-pressed="filters.industry === i.value" :class="['filter-chip', { active: filters.industry === i.value }]"
                 @click="toggleIndustry(i)"
-              >{{ i.label }}</span>
+              >{{ i.label }}</button>
             </div>
           </div>
-          <div class="filter-row">
+          <div class="filter-row" :class="{collapsed:!showFilters}">
             <span class="filter-label">经验</span>
             <div class="filter-chips">
-              <span
+              <button
                 v-for="t in experienceOptions"
                 :key="t.value || 'all'"
-                :class="['filter-chip', { active: filters.experience === t.value }]"
+                :aria-pressed="filters.experience === t.value" :class="['filter-chip', { active: filters.experience === t.value }]"
                 @click="toggleExperience(t)"
-              >{{ t.label }}</span>
+              >{{ t.label }}</button>
             </div>
           </div>
-          <div class="filter-row">
+          <div class="filter-row" :class="{collapsed:!showFilters}">
             <span class="filter-label">关键词</span>
             <div class="filter-chips">
               <input class="input filter-keyword-input" v-model="filters.keyword" @input="onFilterInput" placeholder="搜索职位名称">
-              <span
+              <button
                 v-for="k in keywordShortcuts"
                 :key="k"
-                :class="['filter-chip', { active: filters.keyword === k }]"
+                :aria-pressed="filters.keyword === k" :class="['filter-chip', { active: filters.keyword === k }]"
                 @click="toggleKeywordShortcut(k)"
-              >{{ k }}</span>
+              >{{ k }}</button>
             </div>
           </div>
         </div>
@@ -426,8 +428,9 @@ const PositionPage = {
           {{ recommendState.message || '当前简历无法解析文本，匹配功能暂不可用，建议上传文字版简历' }}
         </div>
 
-        <div class="row" style="margin-bottom:14px">
+        <div class="row batch-tools">
           <span class="muted">已勾选 {{ selectedCount }} 个职位</span>
+          <button class="btn btn-sm" v-if="selectedCount" @click="selected.clear()">清空选择</button>
           <button
             class="btn btn-primary"
             :disabled="!hasResume || selectedCount === 0 || creatingTask"
@@ -450,7 +453,7 @@ const PositionPage = {
               </thead>
               <tbody>
                 <tr v-for="p in positionsState.items" :key="p.position_id">
-                  <td><input type="checkbox" :checked="selected.has(p.position_id)" @change="toggleSelect(p.position_id)"></td>
+                  <td><input type="checkbox" :aria-label="'选择 '+p.title" :checked="selected.has(p.position_id)" @change="toggleSelect(p.position_id)"></td>
                   <td>{{ p.title }}</td>
                   <td>{{ p.company }}</td>
                   <td>{{ p.city }}</td>
@@ -511,7 +514,7 @@ const PositionPage = {
               </thead>
               <tbody>
                 <tr v-for="p in sortedRecommendItems" :key="p.position_id">
-                  <td><input type="checkbox" :checked="selected.has(p.position_id)" @change="toggleSelect(p.position_id)"></td>
+                  <td><input type="checkbox" :aria-label="'选择 '+p.title" :checked="selected.has(p.position_id)" @change="toggleSelect(p.position_id)"></td>
                   <td v-if="!recommendState.unavailable">
                     <span class="match-score">{{ effectiveScoreOf(p) }}</span>
                     <span v-if="hasAiScore(p) && aiState.scoreView === 'ai'" class="badge badge-blue" style="margin-left:4px">AI</span>

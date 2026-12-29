@@ -60,3 +60,54 @@ function dismissToast(id) {
 
 /** @type {import('./types.js').CreateTaskResponse|null} */
 const pendingChecklist = ref(null);
+/** 仅在本次页面会话保留待核对项，业务提交以服务端清单为准。 */
+const shortlist = reactive(new Map());
+const workspace = reactive({
+  theme: 'system', themeBusy: false, saved: [], saving: false,
+  openPosition: '', recordStatus: '', recordSince: '', savedOnly: false,
+});
+
+function applyTheme(theme) {
+  workspace.theme = theme;
+  const dark = theme === 'system' ? systemTheme.matches : theme === 'dark';
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+}
+const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+applyTheme('system');
+systemTheme.addEventListener('change', () => applyTheme(workspace.theme));
+
+async function loadPreferences() {
+  try {
+    const data = await request('/api/v1/workspace');
+    workspace.saved = data.saved;
+    applyTheme(data.theme);
+  } catch {
+    showToast('读取外观和收藏失败，请刷新重试', 'failure');
+  }
+}
+
+async function setTheme(theme) {
+  if (workspace.themeBusy) return;
+  workspace.themeBusy = true;
+  const previous = workspace.theme;
+  applyTheme(theme);
+  try {
+    await request('/api/v1/workspace/appearance', { method: 'PUT', body: {theme} });
+  } catch {
+    applyTheme(previous);
+    showToast('无法保存外观设置', 'failure');
+  } finally { workspace.themeBusy = false; }
+}
+
+async function toggleBookmark(position_id) {
+  if (workspace.saving) return;
+  workspace.saving = true;
+  try {
+    const data = await request('/api/v1/workspace/bookmark', {
+      method: 'PUT', body: {position_id, saved: !workspace.saved.includes(position_id)},
+    });
+    workspace.saved = data.saved;
+  } catch (error) {
+    showToast(error.message, 'failure');
+  } finally { workspace.saving = false; }
+}

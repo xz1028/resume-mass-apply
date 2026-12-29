@@ -109,3 +109,34 @@ def test_manual_jd_is_local_and_recomputed(client, alternatives):
     job = client.get(BOARD, params={"query": "Python"}).json()["items"][0]
     assert job["resume_id"] == alternatives
     assert "java" in [k.lower() for k in job["required"]]
+
+
+def test_appearance_is_persistent_and_validated(client):
+    url = "/api/v1/workspace"
+    assert client.get(url).json() == {"theme": "system", "saved": []}
+    for theme in ("dark", "light", "system"):
+        assert client.put(url + "/appearance", json={"theme": theme}).is_success
+        assert client.get(url).json()["theme"] == theme
+    assert client.put(url + "/appearance", json={"theme": "unknown"}).status_code == 422
+    assert client.get(url).json()["theme"] == "system"
+
+
+def test_bookmark_keeps_exact_source_and_filters_before_paging(client, alternatives):
+    url = "/api/v1/workspace/bookmark"
+    body = {"position_id": "~second:p1", "saved": True}
+    for _ in range(2):
+        assert client.put(url, json=body).json()["saved"] == ["~second:p1"]
+    board = client.get(BOARD, params={"saved_only": True, "page_size": 1}).json()
+    assert board["total"] == board["source_count"] == 1
+    assert board["items"][0]["platform"] == "second"
+    assert client.get(BOARD, params={"saved_only": True, "hide_agencies": True}).json()["total"] == 0
+    assert client.put(url, json={**body, "saved": False}).json()["saved"] == []
+    assert client.put(url, json={**body, "position_id": "gone"}).status_code == 404
+
+
+def test_preview_is_not_cached_or_substituted(client, alternatives):
+    url = "/api/v1/workspace/preview/"
+    result = client.get(url + alternatives)
+    assert result.headers["cache-control"] == "no-store"
+    assert "Kafka" in result.json()["text"]
+    assert not client.get(url + "gone").json()["text"]

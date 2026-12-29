@@ -12,7 +12,7 @@ from app.domain.identity import position_key
 from app.matching.ranking import rank_many
 from app.parsers.resume_parser import DefaultResumeParser, ResumeRawText
 from app.repositories.orm import DeliveryRecordRow
-from app.repositories.repos import ResumeRepository, SeekerRepository
+from app.repositories.repos import ResumeRepository, SeekerRepository, SettingRepository
 
 
 def profile_of(text):
@@ -64,6 +64,7 @@ def decisions(
     query="",
     resume_id=None,
     strict=False,
+    saved_only=False,
     hide_agencies=False,
     page=1,
     page_size=20,
@@ -75,10 +76,12 @@ def decisions(
     intent = SeekerRepository(s).get_or_create(user_id).intention
     now = datetime.now()
     query = query.casefold().strip()
+    saved = set(SettingRepository(s).get(f"saved:{user_id}", [])) if saved_only else None
     jobs = [
         p
         for p in service._candidate_positions(user_id)
-        if p.publish_expire_at > now
+        if (saved is None or p.key in saved)
+        and p.publish_expire_at > now
         and query in " ".join([p.title, p.company, p.city, p.jd_text or ""]).casefold()
         and not (
             hide_agencies

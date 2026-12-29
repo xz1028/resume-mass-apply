@@ -1,6 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller 6 onedir。只收集声明的应用资源，不复制运行数据或本机模型。"""
 
+import os
 import platform
 import sys
 import tomllib
@@ -14,6 +15,7 @@ from PyInstaller.utils.hooks import (
 
 root = Path(SPECPATH).parent
 datas = [
+    (os.environ['RMA_PINNED_CATALOG'], 'app/components'),
     (str(root / "app/platforms/demo_data/resume.pdf"), "app/platforms/demo_data"),
     (str(root / "app" / "static"), "app/static"),
     (str(root / "app" / "ai" / "matching" / "eval_cases.json"), "app/ai/matching"),
@@ -59,7 +61,7 @@ a = Analysis(
     datas=datas,
     hiddenimports=hiddenimports,
     excludes=[
-        "playwright",
+        "tokenizers",
         "sentence_transformers",
         "torch",
         "transformers",
@@ -73,6 +75,13 @@ a = Analysis(
         "pytest_asyncio",
     ],
 )
+# Keep the Python client and version-matched JS. The separate verified
+# component supplies the Node executable via PLAYWRIGHT_NODEJS_PATH.
+def core_only(entries):
+    return [e for e in entries if Path(e[0]).name.lower() not in ("node", "node.exe")
+            and ".local-browsers" not in e[0]]
+a.datas = core_only(a.datas)
+a.binaries = core_only(a.binaries)
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz,

@@ -44,7 +44,9 @@ jobs:
           python-version: '3.12'
           architecture: ${{ matrix.python_arch }}
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            pyproject.toml
+            scripts/components/requirements.txt
       - name: Install dependencies
         # Intel wheels can end earlier than arm64 support. Avoid compiling native
         # dependencies and their toolchains during installation.
@@ -54,6 +56,14 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]" "pyinstaller>=6.12,<7"
           python -m pip check
+      - name: Prepare isolated CPU-only embedding runtime
+        shell: bash
+        run: |
+          python -m venv .worker-venv
+          worker=.worker-venv/bin/python
+          if [[ "$RUNNER_OS" == "Windows" ]]; then worker=.worker-venv/Scripts/python.exe; fi
+          "$worker" -m pip install --only-binary=:all: -r scripts/components/requirements.txt
+          "$worker" -m pip check
       - name: Test and verify unpacked Windows executable
         if: runner.os == 'Windows'
         shell: pwsh
@@ -109,6 +119,13 @@ jobs:
           done
           test -s resume-mass-apply-green.zip
           test "$(wc -l < combined)" = 3
+          for platform in macos-arm64 macos-x86_64 windows-x64; do
+            for component in browser onnx; do
+              zip="rma-$component-$platform.zip"
+              test -s "$zip"
+              sha256sum "$zip" >> combined
+            done
+          done
           sha256sum --strict -c combined
           mv combined SHA256SUMS.txt
       - name: Publish verified desktop packages
@@ -119,4 +136,4 @@ jobs:
             --title "简历智能投递 $GITHUB_REF_NAME · macOS 与 Windows" \
             --notes-file "docs/releases/$GITHUB_REF_NAME.md" \
             release/*.dmg release/resume-mass-apply-green.zip \
-            release/SHA256SUMS.txt release/RELEASE_NOTES.txt
+            release/rma-*.zip release/SHA256SUMS.txt release/RELEASE_NOTES.txt

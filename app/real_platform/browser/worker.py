@@ -7,12 +7,12 @@
 - 浏览器崩溃/会话中断时当前命令抛 PlatformUnavailableError 并释放资源，禁止半完成误判为成功。
 """
 
+from contextlib import ExitStack
 import queue
 import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
 from enum import Enum
 
 from app.config import settings
@@ -114,8 +114,17 @@ class PlatformBrowserWorker:
 
     def stop(self, close_browser: bool = True) -> None:
         self._stop.set()
-        if close_browser:
-            self._close_browser_locked()
+        current = self._current
+        if current is not None:
+            current.timed_out.set()
+        while True:
+            try:
+                pending = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            pending.error = CommandTimeoutError("平台会话已停止")
+            pending.done_event.set()
+        # Playwright sync objects must be closed on their owner thread.
         if self._thread:
             self._thread.join(timeout=5)
 
@@ -137,13 +146,23 @@ class PlatformBrowserWorker:
     # ---- 线程主循环 ----
 
     def _run(self) -> None:
+        try:
+            self._loop()
+        finally:
+            self._close_browser_locked()
+
+    def _loop(self) -> None:
         while not self._stop.is_set():
             try:
                 command = self._queue.get(timeout=1)
             except queue.Empty:
                 self._idle_recycle_check()
                 continue
-            self._execute(command)
+            self._current = command
+            try:
+                self._execute(command)
+            finally:
+                self._current = None
             self._throttle()
 
     def _execute(self, command: BrowserCommand) -> None:
@@ -154,9 +173,11 @@ class PlatformBrowserWorker:
             command_id=command.command_id,
         )
         try:
-            if command.timed_out.is_set():
-                return
+            if self._stop.is_set() or command.timed_out.is_set():
+                raise CommandTimeoutError("平台会话已停止或命令超时")
             page = self._ensure_session(command)
+            if self._stop.is_set() or command.timed_out.is_set():
+                raise CommandTimeoutError("平台会话已停止或命令超时")
             self.state = SessionState.EXECUTING
             result = self._executor(page, command)
             command.result = result
@@ -191,53 +212,46 @@ class PlatformBrowserWorker:
         if self._page is not None:
             return self._page
         self.state = SessionState.STARTING
-        from playwright.sync_api import sync_playwright
-
+        from app.components.runtime import driver, launch_local
         from app.real_platform.browser import state_store
 
-        channel = self._pick_channel()
-        self._pw = sync_playwright().start()
-        launch_kwargs = {"headless": False, "channel": channel}
-        profile = state_store.profile_dir(self.platform_id)
-        storage_state = command.payload.get("storage_state")
-        if state_store.has_persistent_profile(self.platform_id):
-            profile.mkdir(parents=True, exist_ok=True)
-            self._context = self._pw.chromium.launch_persistent_context(
-                user_data_dir=str(profile), **launch_kwargs
+        self._driver = ExitStack()
+        try:
+            pw = self._driver.enter_context(driver())
+            profile = state_store.profile_dir(self.platform_id)
+            if state_store.has_persistent_profile(self.platform_id):
+                _, self._context = launch_local(pw, headless=False, profile=profile)
+            else:
+                _, self._browser = launch_local(pw, headless=False)
+                self._context = self._browser.new_context(
+                    storage_state=command.payload.get("storage_state")
+                )
+            self._page = (
+                self._context.pages[0]
+                if self._context.pages
+                else self._context.new_page()
             )
-        elif storage_state is not None:
-
-            browser = self._pw.chromium.launch(**launch_kwargs)
-            self._browser = browser
-            self._context = browser.new_context(storage_state=storage_state)
-        else:
-            browser = self._pw.chromium.launch(**launch_kwargs)
-            self._browser = browser
-            self._context = browser.new_context()
-        self._page = self._context.pages[0] if self._context.pages else self._context.new_page()
-        self.state = SessionState.READY
-        return self._page
-
-    def _pick_channel(self) -> str:
-        """按配置通道序探测本机浏览器（msedge 优先，chrome 兜底）。"""
-        for channel in settings.browser_channel_order:
-            try:
-                from playwright.sync_api import sync_playwright
-
-                with sync_playwright() as probe:
-                    probe.chromium.launch(headless=False, channel=channel).close()
-                return channel
-            except Exception:  # noqa: BLE001
-                continue
-        raise RuntimeError("本机未探测到可用浏览器（Chrome/Edge）")
+            self.state = SessionState.READY
+            return self._page
+        except Exception:
+            self._close_browser_locked()
+            raise
 
     def _is_session_broken(self, exc: Exception) -> bool:
         text = str(exc).lower()
-        return any(k in text for k in ("target closed", "browser closed", "connection closed", "操作环境异常"))
+        return any(
+            k in text
+            for k in (
+                "target closed",
+                "browser closed",
+                "connection closed",
+                "操作环境异常",
+            )
+        )
 
     def _close_browser_locked(self) -> None:
         with self._lock:
-            for resource_name in ("_context", "_browser", "_pw"):
+            for resource_name in ("_context", "_browser", "_driver"):
                 resource = getattr(self, resource_name, None)
                 if resource is not None:
                     try:
@@ -254,12 +268,16 @@ class PlatformBrowserWorker:
             return
         idle = time.monotonic() - self._last_active
         if idle > settings.browser_idle_recycle_seconds:
-            logger.info("browser_idle_recycled", platform_id=self.platform_id, idle_seconds=round(idle))
+            logger.info(
+                "browser_idle_recycled",
+                platform_id=self.platform_id,
+                idle_seconds=round(idle),
+            )
             self._close_browser_locked()
 
     def _throttle(self) -> None:
         low, high = settings.browser_command_throttle_seconds
-        time.sleep(_throttle_random(low, high))
+        self._stop.wait(_throttle_random(low, high))
 
 
 def _throttle_random(low: int, high: int) -> float:

@@ -15,6 +15,7 @@ Copyright 2026 xz1028
 - python-docx（MIT）
 - structlog（MIT / Apache-2.0）
 - prometheus-client（Apache-2.0）
+- Playwright 客户端（Apache-2.0），可选 Node 和语义组件许可随各组件提供
 - Vue.js 3 运行时（本地托管，MIT）
 
 演示模式包含示例公司名称、虚构职位和人物，不代表相关企业实际在招。

@@ -65,6 +65,7 @@ async function request(path, options) {
       if (data && data.error && typeof data.error.code === 'number') {
         throw new ApiError(data.error.code, data.error.message || '操作失败', resp.status);
       }
+      if (typeof data?.detail === 'string') throw new ApiError(0, data.detail, resp.status);
       throw new ApiError(0, '服务响应异常', resp.status);
     }
     return data;

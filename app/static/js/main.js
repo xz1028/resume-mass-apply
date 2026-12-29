@@ -92,6 +92,7 @@ registerRoutes([
   { path: '#/positions', view: PositionPage },
   { path: '#/tasks', view: TaskPage },
   { path: '#/records', view: RecordPage },
+  { path: '#/components', view: ComponentsPage },
   { path: '#/settings', view: PlatformPage },
   { path: '#/ai-config', view: AiConfigPage },
 ]);

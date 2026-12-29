@@ -121,7 +121,7 @@ const DecisionPage = {
           <div class="meters"><div v-for="m in [['技能覆盖',current.skill_coverage],['信息完整度',current.coverage],['语义相似度',current.semantic]]">
             <small>{{m[0]}}</small><strong>{{fmt(m[1])}}</strong><progress :value="m[1]||0" max="1"></progress>
           </div></div>
-          <small>{{current.semantic_backend==='sentence-transformers'?'本机嵌入模型':current.semantic_backend==='concepts-fallback'?'模型不可用，使用离线概念向量':'离线概念向量'}} · 分数仅供排序</small>
+          <small>{{current.semantic_backend==='onnx'?'ONNX · BGE 中文 INT8':current.semantic_backend==='sentence-transformers'?'本机嵌入模型':current.semantic_backend==='concepts-fallback'?'模型不可用，使用离线概念向量':'离线概念向量'}} · 分数仅供排序</small>
           <h3>岗位要求与简历原文</h3>
           <p>必备 / 主要技能　{{current.required.join('、')||'待确认'}}</p>
           <p v-if="current.preferred.length">加分项　{{current.preferred.join('、')}}</p>

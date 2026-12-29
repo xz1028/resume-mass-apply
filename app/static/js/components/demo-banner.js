@@ -45,15 +45,12 @@ const DemoBanner = {
     },
   },
   template: `
-    <div v-if="active && !dismissed" style="position:relative;
-      background:#16475e;color:#fff;display:flex;align-items:center;gap:12px;
-      padding:8px 20px;font-size:13px;flex-wrap:wrap">
-      <span style="font-weight:600">演示模式</span>
-      <span style="opacity:.9">{{ bannerText }}</span>
-      <span style="flex:1"></span>
-      <button class="btn btn-sm" style="background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.4);color:#fff"
-        @click="dismissed = true" title="本次会话隐藏横幅">隐藏</button>
-      <button class="btn btn-sm" style="background:#fff;color:#16475e;border-color:#fff"
+    <div v-if="active && !dismissed" class="demo-banner">
+      <b>演示模式</b>
+      <span>{{ bannerText }}</span>
+      <span class="spacer"></span>
+      <button class="btn btn-sm btn-link" @click="dismissed = true" title="本次会话隐藏横幅">隐藏</button>
+      <button class="btn btn-sm"
         :disabled="resetting" @click="askExit">{{ resetting ? '清除中…' : '退出演示模式' }}</button>
     </div>
     <modal

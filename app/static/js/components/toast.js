@@ -9,6 +9,7 @@ const Toast = {
   template: `
     <div
       :class="['toast', type === 'failure' ? 'toast-failure' : 'toast-success']"
+      role="status"
       @click="$emit('close')"
     >{{ message }}</div>
   `,

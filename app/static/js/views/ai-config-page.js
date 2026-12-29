@@ -243,7 +243,8 @@ const AiConfigPage = {
     };
   },
   template: `
-    <div>
+    <div class="ai-config-page">
+      <header class="page-head"><div><h1>AI 模型配置</h1><p>远程模型按需启用。只使用本地选岗时无需配置。</p></div></header>
       <div class="card">
         <div class="card-title">
           <span>AI 模型服务配置</span>

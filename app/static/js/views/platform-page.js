@@ -400,7 +400,8 @@ const PlatformPage = {
     };
   },
   template: `
-    <div>
+    <div class="platform-page">
+      <header class="page-head"><div><h1>平台与授权</h1><p>管理登录状态、投递频率和黑名单。</p></div></header>
       <p class="banner banner-info">使用真实平台前，请在 <a href="#/components">组件管理</a> 中检查浏览器驱动。登录与验证由本人完成。</p>
       <!-- 待处理事件横幅：验证码挑战 + 风险事件 -->
       <div v-for="c in pendingEvents.challenges" :key="c.challenge_id" class="banner banner-warn">

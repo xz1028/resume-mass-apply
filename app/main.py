@@ -27,6 +27,7 @@ from app.api.v1 import (
     profile,
     recommendations,
     resumes,
+    workspace,
 )
 from app.api.v1.errors import AppError
 from app.infra.database import get_database
@@ -134,6 +135,7 @@ def create_app(*, with_scheduler: bool = True) -> FastAPI:
         )
 
     for router in (
+        workspace.router,
         resumes.router,
         profile.router,
         blacklist.router,

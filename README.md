@@ -5,9 +5,15 @@
 
 把不同平台的岗位放在一起，找出哪份简历有对应经历，确认后再投递。适合同时考虑多个方向、希望保留人工判断的求职者。默认本地运行，基础匹配无需 API Key。
 
-[下载 macOS 和 Windows 版](https://github.com/xz1028/resume-mass-apply/releases/latest) · [21 秒演示](docs/video/workbench.mp4) · [用户指南](docs/user-guide.md) · [开发与接口](docs/developer-guide.md) · [排序评测](docs/ranking.md)
+[下载 macOS 和 Windows 版](https://github.com/xz1028/resume-mass-apply/releases/latest) · [早期版本演示](docs/video/workbench.mp4) · [用户指南](docs/user-guide.md) · [开发与接口](docs/developer-guide.md) · [排序评测](docs/ranking.md)
 
 ![选岗助手逐项核对岗位和简历证据](docs/assets/decision.png)
+
+### v1.3 工作台
+
+在侧栏选择浅色、深色或跟随系统。分栏查阅简历依据，批量对比同页岗位，切到精读核实要求。已选岗位按简历版本分组预览，逐组确认后才会投递。投递追踪提供按阶段查看的看板。
+
+[深色工作台](docs/assets/workspace-dark.png) · [批量对比](docs/assets/compare.png) · [岗位精读](docs/assets/reading.png)
 
 ## 用一条岗位试试
 

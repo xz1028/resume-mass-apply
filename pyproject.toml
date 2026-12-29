@@ -1,6 +1,6 @@
 [project]
 name = "resume-mass-apply"
-version = "1.0.0"
+version = "1.1.0"
 description = "就业海投简历系统：聚合多招聘平台职位信息并按求职意向批量投递简历"
 requires-python = ">=3.11"
 dependencies = [

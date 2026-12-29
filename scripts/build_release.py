@@ -153,7 +153,7 @@ def check_package(stage: Path, work: Path) -> Path:
     return pkg
 
 
-def smoke_test(executable: Path) -> None:
+def smoke_test(executable: Path, *, mac_home: Path | None = None, menu: bool = False) -> None:
     """只在新解压的目录内运行。使用全新数据库，不读取开发环境的配置。"""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -177,8 +177,18 @@ def smoke_test(executable: Path) -> None:
         )
     }
     env.update(ENCODING, RMA_DEMO_MODE="auto", RMA_NOTIFICATION_ENABLED="false")
+    args = [str(executable), f"--port={port}"]
+    if mac_home is not None:
+        mac_home.mkdir(parents=True, exist_ok=True)
+        env["RMA_VERIFY_HOME"] = str(mac_home)
+        args = [str(executable), "--verify"]
+        if menu:
+            args.append("--with-menu")
+        ready = mac_home / "ready"
+        if ready.exists():
+            raise RuntimeError("启动测试需使用新就绪标识")
     process = subprocess.Popen(
-        [str(executable), f"--port={port}"],
+        args,
         cwd=executable.parent,
         env=env,
     )
@@ -187,6 +197,14 @@ def smoke_test(executable: Path) -> None:
         while True:
             if process.poll() is not None:
                 raise RuntimeError(f"程序提前退出，返回码 {process.returncode}")
+            if mac_home is not None:
+                if not ready.is_file():
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("等待菜单栏启动器就绪超时")
+                    time.sleep(0.2)
+                    continue
+                port = int(ready.read_text(encoding="ascii"))
+                base = f"http://127.0.0.1:{port}"
             try:
                 if json.loads(fetch("/health", timeout=2)) == {"status": "ok"}:
                     break
@@ -221,6 +239,15 @@ def smoke_test(executable: Path) -> None:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=10)
+                raise RuntimeError("应用未正常退出") from None
+    if mac_home is not None:
+        db = mac_home / "Library/Application Support/Resume Mass Apply/data/resume_mass_apply.db"
+        if not db.is_file() or process.returncode != 0:
+            raise RuntimeError("macOS 用户数据库或退出状态异常")
+        with socket.socket() as probe:
+            probe.settimeout(2)
+            if probe.connect_ex(("127.0.0.1", port)) == 0:
+                raise RuntimeError("退出应用后，后端仍在运行")
 
 
 def main() -> None:

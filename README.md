@@ -5,15 +5,23 @@
 
 把不同平台的岗位放在一起，找出哪份简历有对应经历，确认后再投递。适合同时考虑多个方向、希望保留人工判断的求职者。默认本地运行，基础匹配无需 API Key。
 
-[Windows x64 下载](https://github.com/xz1028/resume-mass-apply/releases/latest) · [21 秒演示](docs/video/workbench.mp4) · [用户指南](docs/user-guide.md) · [开发与接口](docs/developer-guide.md) · [排序评测](docs/ranking.md)
+[下载 macOS 和 Windows 版](https://github.com/xz1028/resume-mass-apply/releases/latest) · [21 秒演示](docs/video/workbench.mp4) · [用户指南](docs/user-guide.md) · [开发与接口](docs/developer-guide.md) · [排序评测](docs/ranking.md)
 
 ![选岗助手逐项核对岗位和简历证据](docs/assets/decision.png)
 
 ## 用一条岗位试试
 
-Windows 绿色包解压后双击 `start.bat`。打开「选岗助手」，搜索 Python，补充 JD，再切换简历版本。简历证据和缺口会跟着改变。查看清单时请核对实际平台和接收方。截图与视频均为合成资料和模拟投递。
+| 系统 | 文件 | 启动方式 |
+|---|---|---|
+| macOS 15+ · Apple M 系列 | `macos-arm64.dmg` 结尾 | 拖入 Applications，双击打开 |
+| macOS 15+ · Intel | `macos-x86_64.dmg` 结尾 | 拖入 Applications，双击打开 |
+| Windows x64 | `resume-mass-apply-green.zip` | 解压后双击 `start.bat` |
 
-绿色包提供演示、本地筛选、已有岗位分析及可选模型调用。**Playwright 真实平台适配器和可选句向量模型需要源码环境。** 真实招聘平台页面未经在线投递验证，请先人工核实。首次升级前备份整个 data 目录，旧版待确认任务需重新预览。
+Mac 版通过菜单栏图标管理本地服务，自动打开浏览器。采用临时签名，未获 Apple 公证。首次打开前请核对校验值，查看[安装、数据迁移和退出说明](docs/user-guide.md)。
+
+打开「选岗助手」，搜索 Python，补充 JD，再切换简历版本。简历证据和缺口会跟着改变。查看清单时请核对实际平台和接收方。截图与视频均为合成资料和模拟投递。
+
+桌面包提供演示、本地筛选、已有岗位分析及可选模型调用。**Playwright 真实平台适配器和可选句向量模型需要源码环境。** 真实招聘平台页面未经在线投递验证，请先人工核实。首次升级前备份整个 data 目录，旧版待确认任务需重新预览。
 
 ### 从源码运行
 
@@ -51,6 +59,17 @@ flowchart LR
 
 ![求职反馈按投递平台分组](docs/assets/outcome.png)
 
+## 技术栈
+
+| 模块 | 实现 |
+|---|---|
+| 本地服务与前端 | Python、FastAPI、Uvicorn、Pydantic、Vue 3、原生 JavaScript/CSS |
+| 档案和任务 | SQLite、SQLAlchemy、APScheduler、cryptography |
+| 简历解析与选岗 | pypdf、python-docx、加权规则、离线概念向量，可选 Sentence Transformers |
+| AI 工作流 | LangGraph、HTTPX、OpenAI 兼容接口，按需启用 |
+| 平台与可观测性 | Playwright（源码环境）、structlog、Prometheus |
+| 桌面与交付 | Swift/AppKit 菜单栏、PyInstaller、hdiutil、pytest、GitHub Actions |
+
 ## 如何复核
 
 ```sh
@@ -60,7 +79,7 @@ python -m app.ai.matching.evaluate
 python scripts/verify_workbench.py
 ```
 
-最后一项需本机 Chrome，使用临时演示库验证桌面和手机宽度，仅提交到模拟平台。Windows 打包与解压验证见[发布清单](docs/release-checklist.md)。
+最后一项需本机 Chrome，使用临时演示库验证桌面和手机宽度，仅提交到模拟平台。双平台打包和安装验证见[发布清单](docs/release-checklist.md)。
 
 | 离线方向 | 旧规则前 10 中的示范意向项 | 混合排序前 10 中的示范意向项 | 硬条件冲突数变化 |
 |---|---:|---:|---:|

@@ -153,6 +153,8 @@ CI：`.github/workflows/ci.yml`（Windows runner + Python 3.12，运行全量测
 
 ## 构建发布包
 
+Mac 版由 Swift/AppKit 启动器和 Python 服务组成。安装、测试及标签发布流程见[发布清单](release-checklist.md)。以下命令用于 Windows。
+
 ```bash
 pip install pyinstaller
 python scripts/build_release.py      # 产出 release/ 三件套（zip + SHA256 + RELEASE_NOTES）

@@ -1,6 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller 6 onedir。只收集声明的应用资源，不复制运行数据或本机模型。"""
 
+import platform
+import sys
+import tomllib
 from pathlib import Path
 
 from PyInstaller.utils.hooks import (
@@ -78,6 +81,24 @@ exe = EXE(
     exclude_binaries=True,
     name="resume-mass-apply-server",
     console=True,
+    target_arch=platform.machine() if sys.platform == "darwin" else None,
     upx=False,
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="resume-mass-apply-server", upx=False)
+
+if sys.platform == "darwin":
+    version = tomllib.loads((root / "pyproject.toml").read_text("utf-8"))["project"]["version"]
+    bundle = BUNDLE(
+        coll,
+        name="Resume Mass Apply.app",
+        bundle_identifier="io.github.xz1028.ResumeMassApply",
+        version=version,
+        info_plist={
+            "CFBundleDisplayName": "简历智能投递",
+            "CFBundleVersion": version,
+            "LSMinimumSystemVersion": "15.0",
+            "LSBackgroundOnly": False,
+            "LSUIElement": True,
+            "NSHighResolutionCapable": True,
+        },
+    )

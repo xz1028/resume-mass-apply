@@ -101,7 +101,7 @@ const PlatformPage = {
     ];
 
     async function askEnable(config) {
-      // 浏览器组件预检（tasks 2.7b）：核心绿色包无 playwright 时弹一次性引导，不进入启用流程
+      // 驱动未就绪时引导安装，保留真实平台的授权与风险确认流程
       if (typeof browserComponentGuard === 'function' && !await browserComponentGuard()) {
         return;
       }
@@ -401,6 +401,7 @@ const PlatformPage = {
   },
   template: `
     <div>
+      <p class="banner banner-info">使用真实平台前，请在 <a href="#/components">组件管理</a> 中检查浏览器驱动。登录与验证由本人完成。</p>
       <!-- 待处理事件横幅：验证码挑战 + 风险事件 -->
       <div v-for="c in pendingEvents.challenges" :key="c.challenge_id" class="banner banner-warn">
         <span>{{ c.message }}</span>

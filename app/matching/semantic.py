@@ -54,6 +54,14 @@ def _local_model(path: str):
 def similarities(resume: str, jobs: list[str]) -> tuple[str, list[float]]:
     if not jobs:
         return "concepts", []
+    from app.components.runtime import manager, onnx_scores
+
+    state = manager.state("onnx")
+    if state == "ready":
+        try:
+            return "onnx", onnx_scores(resume, jobs)
+        except Exception:
+            state = "failed"
     path = os.getenv("RESUME_EMBEDDING_PATH")
     if path:
         try:
@@ -75,4 +83,4 @@ def similarities(resume: str, jobs: list[str]) -> tuple[str, list[float]]:
         # 单向归一化，不因简历额外技能而降低重叠度。
         common = sum(weight for key, weight in target.items() if key in source)
         scores.append(common / (sum(target.values()) or 1))
-    return ("concepts-fallback" if path else "concepts"), scores
+    return ("concepts-fallback" if path or state in ("failed","repair") else "concepts"), scores

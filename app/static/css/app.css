@@ -438,3 +438,14 @@ input[type="range"].range-slider:focus-visible { outline: 2px solid var(--primar
   .board-filters label {font-size:13px}
   .decision .btn {font-size:13px;padding:8px 10px}
 }
+
+.addons { max-width: 850px; margin: 0 auto; color: #183b50; }
+.addons article { margin-top: 20px; padding: clamp(16px,3vw,28px); border: 1px solid #cddeea; border-radius: 16px; background: #fff; }
+.addons-heading, .addon-buttons { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.addons-heading { justify-content:space-between; }
+.addons h1, .addons h2 { margin: 0; }
+.addons h2 { font-size: 19px; }
+.addons p { margin:12px 0; line-height:1.7; }
+.addons small, .addon-meta { color:#507085; font-size:13px; }
+.addons progress { width:100%; accent-color:#00796b; }
+.addon-buttons { margin-top:18px; }

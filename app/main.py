@@ -16,6 +16,7 @@ from app.api.v1 import (
     ai,
     blacklist,
     browser_component,
+    components,
     demo_mode,
     decisions,
     delivery_records,
@@ -146,6 +147,7 @@ def create_app(*, with_scheduler: bool = True) -> FastAPI:
         ai.router,
         demo_mode.router,
         browser_component.router,
+        components.router,
     ):
         app.include_router(router)
 

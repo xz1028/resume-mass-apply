@@ -21,7 +21,7 @@ Mac 版通过菜单栏图标管理本地服务，自动打开浏览器。采用�
 
 打开「选岗助手」，搜索 Python，补充 JD，再切换简历版本。简历证据和缺口会跟着改变。查看清单时请核对实际平台和接收方。截图与视频均为合成资料和模拟投递。
 
-桌面包提供演示、本地筛选、已有岗位分析及可选模型调用。**Playwright 真实平台适配器和可选句向量模型需要源码环境。** 真实招聘平台页面未经在线投递验证，请先人工核实。首次升级前备份整个 data 目录，旧版待确认任务需重新预览。
+桌面包提供演示、本地筛选、已有岗位分析及可选模型调用。**打开「组件管理」可分别安装 ONNX 中文语义匹配与 Playwright 浏览器驱动。** 主安装包上限 60 MiB，无须单独安装 Python。 真实招聘平台页面未经在线投递验证，请先人工核实。首次升级前备份整个 data 目录，旧版待确认任务需重新预览。
 
 ### 从源码运行
 
@@ -52,7 +52,7 @@ flowchart LR
   K --> L[人工更正与效果分析]
 ```
 
-- **选岗**。本地概念向量与规则联合排序，可选本机 Sentence Transformers。明确冲突靠后，资料不足标为初估。查看必备项、加分项和证据所在的原句。
+- **选岗**。本地概念向量与规则联合排序，桌面版可选 BGE 中文 INT8。源码环境还可用 Sentence Transformers。明确冲突靠后，资料不足标为初估。查看必备项、加分项和证据所在的原句。
 - **精排**。显式触发后对本页最多 10 项评分。校验格式与引用，失败时保留本地分。按版本、岗位、JD、模型及隐私配置隔离缓存。[工作流说明](docs/matching-intelligence.md)
 - **投递**。保留默认简历批量勾选和条件圈选。选岗助手支持按单个岗位切换简历。BOSS 直聘只发起沟通或消息，不发送附件。结果不明时先核实，避免重复提交。
 - **复盘**。按简历、平台、方向、本地分段和招呼语版本统计反馈。有效发送、已回复和面试口径见[用户指南](docs/user-guide.md)。
@@ -65,9 +65,9 @@ flowchart LR
 |---|---|
 | 本地服务与前端 | Python、FastAPI、Uvicorn、Pydantic、Vue 3、原生 JavaScript/CSS |
 | 档案和任务 | SQLite、SQLAlchemy、APScheduler、cryptography |
-| 简历解析与选岗 | pypdf、python-docx、加权规则、离线概念向量，可选 Sentence Transformers |
+| 简历解析与选岗 | pypdf、python-docx、加权规则、离线概念向量、可选 ONNX Runtime 和 Sentence Transformers |
 | AI 工作流 | LangGraph、HTTPX、OpenAI 兼容接口，按需启用 |
-| 平台与可观测性 | Playwright（源码环境）、structlog、Prometheus |
+| 平台与可观测性 | Playwright（复用本机 Edge 或 Chrome）、structlog、Prometheus |
 | 桌面与交付 | Swift/AppKit 菜单栏、PyInstaller、hdiutil、pytest、GitHub Actions |
 
 ## 如何复核

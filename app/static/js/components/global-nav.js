@@ -27,6 +27,7 @@ const GlobalNav = {
         { path: '#/tasks', label: '投递任务', icon: NAV_ICONS.tasks },
         { path: '#/records', label: '投递记录', icon: NAV_ICONS.records },
         { path: '#/settings', label: '平台授权与设置', icon: NAV_ICONS.settings },
+        { path: '#/components', label: '组件管理', icon: NAV_ICONS.settings },
         { path: '#/ai-config', label: 'AI 模型配置', icon: NAV_ICONS.ai },
       ],
     };

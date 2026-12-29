@@ -67,18 +67,12 @@ const DemoBanner = {
     ></modal>
   `,
 };
-/** 浏览器组件预检守卫（tasks 2.7b）：启用真实平台前调用；组件缺失时弹一次性获取引导。
- * 返回 true = 组件可用（继续启用流程）；false = 已弹引导或查询失败（不阻断其余功能）。 */
-let _browserComponentGuardShown = false;
 async function browserComponentGuard() {
   try {
     const data = await request('/api/v1/platform-access/browser-component');
-    if (data && data.available) return true;
-    if (_browserComponentGuardShown) return false;
-    _browserComponentGuardShown = true;
-    showToast((data && data.guide) || '浏览器自动化组件未安装，无法启用真实平台投递', 'failure');
-    return false;
-  } catch (e) {
-    return true; // 查询失败不阻断：交给后端启用链路自行校验
-  }
+    if (data.available) return true;
+    showToast(data.guide, 'failure');
+    navigate('#/components');
+  } catch(e) { showToast('组件状态查询失败，请稍后重试', 'failure'); }
+  return false;
 }

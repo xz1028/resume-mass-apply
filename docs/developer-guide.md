@@ -43,6 +43,17 @@ curl http://localhost:8000/api/v1/platforms
 - **降级保障**：未配置/调用失败/余额不足时自动回退规则评分与固定模板招呼语，全部既有功能不受影响
 - **成本控制**：JD/简历截断、同岗位缓存去重（24h TTL）、重试 ≤1 次、失败冷却 10 分钟
 
+## 可选桌面组件
+
+`GET /api/v1/components` 返回状态和下载进度。仅本机同源 JSON 请求可调用 `POST /api/v1/components/{onnx|browser}`，action 支持 install、test、disable、enable、remove。客户端不传路径或 URL。安装期间轮询状态，progress 为已下载字节，结束后为 null。错误消息仅保留在当前进程。
+
+源码运行时默认使用开发环境中的 Playwright。若要直接调试桌面组件，先按[发布清单](release-checklist.md)准备推理环境，在项目根目录创建空目录 build，再执行下列命令。Windows 替换解释器路径。设置 `RMA_COMPONENT_OFFLINE_DIR` 指向生成的 build/components 绝对路径，从项目根启动服务，源码模式将读取 build/components.json。只使用自己构建的清单。
+
+```sh
+mkdir -p build
+.worker-venv/bin/python scripts/components/build.py build "$(python -c 'import playwright,pathlib; print(pathlib.Path(playwright.__file__).parent / "driver")')" "$(python -c 'import importlib.metadata; print(importlib.metadata.version("playwright"))')"
+```
+
 ## 选岗助手与反馈接口
 
 - `GET /api/v1/decisions` 支持 query、resume_id、strict、hide_agencies、page 和 page_size。跨平台同岗保留来源，后续调用使用接口返回的完整岗位标识。
@@ -153,7 +164,7 @@ CI：`.github/workflows/ci.yml`（Windows runner + Python 3.12，运行全量测
 
 ## 构建发布包
 
-Mac 版由 Swift/AppKit 启动器和 Python 服务组成。安装、测试及标签发布流程见[发布清单](release-checklist.md)。以下命令用于 Windows。
+Mac 版由 Swift/AppKit 启动器和 Python 服务组成。安装、测试及标签发布流程见[发布清单](release-checklist.md)。请先按清单创建 .worker-venv，再执行以下 Windows 构建命令。
 
 ```bash
 pip install pyinstaller

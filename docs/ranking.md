@@ -24,6 +24,8 @@ python -m pytest -q tests/unit/test_ranking.py tests/unit/test_matching_engine.p
 
 默认 `semantic_backend=concepts` 使用[稀疏向量](../app/matching/semantic.py)。已识别技能、相关概念、英文词、中文连续双字分别赋权 3、2、1、0.25。以岗位向量权重之和作分母，计算简历中出现的特征权重占比。比如“向量检索”和 RAG 可共享概念，相似度提高，RAG 仍需要自己的引文。该方法依赖有限的人工词组。
 
+在桌面版安装并启用「中文语义匹配」时，`semantic_backend=onnx` 使用 [BGE-small-zh-v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5) 的 [INT8 转换](https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/75c43b069aac4d136ba6bc1122f995fedcfd2781)。每段先取前 6000 字符，分词后最多 512 个 token。简历与每条标题加 JD 分别编码，取最后一层的 CLS 向量、L2 归一化，点积限制到 0–1。使用 CPU 批量处理，按文本摘要在内存中缓存最近 12 批分数，退出清空。模型不会改写技能证据和硬性约束。异常时回退并标记，以下内置样本结果采用基础概念向量，不是 ONNX 效果声明。
+
 已有本地句向量模型时，可选用 Sentence Transformers。在项目环境安装可选依赖，将环境变量指向可信的完整本地模型目录，再重启服务或运行评测。
 
 ```sh

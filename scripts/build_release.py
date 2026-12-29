@@ -21,7 +21,7 @@ SERVER = "resume-mass-apply-server"
 ARCHIVE = f"{DIST_NAME}.zip"
 CHECKSUMS = "SHA256SUMS.txt"
 NOTES = "RELEASE_NOTES.txt"
-LIMIT = 300 * 1024 * 1024
+LIMIT = 60 * 1024 * 1024
 ENCODING = {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
 REQUIRED = [
     "LICENSE",
@@ -46,6 +46,27 @@ def run(*args: str, timeout=1800, **env) -> None:
 
 
 def run_pyinstaller(work: Path) -> Path:
+    import importlib.metadata
+    import playwright
+
+    env = Path(os.getenv("RMA_WORKER_ENV", ROOT / ".worker-venv"))
+    python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    subprocess.run(
+        [
+            str(python),
+            str(ROOT / "scripts/components/build.py"),
+            str(work),
+            str(Path(playwright.__file__).parent / "driver"),
+            importlib.metadata.version("playwright"),
+        ],
+        check=True,
+        timeout=1800,
+        env={
+            **os.environ,
+            **ENCODING,
+            "PYINSTALLER_CONFIG_DIR": str(work / "worker-cache"),
+        },
+    )
     print("正在构建独立运行目录", flush=True)
     run(
         "PyInstaller",
@@ -55,6 +76,7 @@ def run_pyinstaller(work: Path) -> Path:
         "--workpath",
         str(work / "build"),
         PYINSTALLER_CONFIG_DIR=str(work / "cache"),
+        RMA_PINNED_CATALOG=str(work / "components.json"),
     )
     return work / "dist" / SERVER
 
@@ -82,8 +104,8 @@ def assemble_package(dist: Path, version: str) -> Path:
 首次启动使用演示数据。可在页面查看岗位决策、简历版本、依据和缺口。
 退出演示后再导入个人简历。更新前请关闭程序并备份整个 data 目录。
 
-核心包支持本地规则评分和按需配置的 AI 工作流。未内置 Playwright、浏览器
-或可选的本地向量模型。如需这些组件请按仓库开发指南从源码运行。
+核心包支持本地规则评分和按需配置的 AI 工作流。可在“组件管理”下载
+ONNX 本地语义匹配和浏览器驱动。浏览器驱动需要本机已安装 Edge 或 Chrome。
 沟通和已发消息不代表简历已提交。待核实记录请先到对应平台确认。
 
 使用说明见 user-guide.md，许可证及第三方声明见 LICENSE、NOTICE、THIRD_PARTY.md。
@@ -102,7 +124,7 @@ def package_zip(pkg: Path, stage: Path) -> None:
     archive = stage / ARCHIVE
     files = sorted(path for path in pkg.rglob("*") if path.is_file())
     total = sum(path.stat().st_size for path in files)
-    if total > LIMIT:
+    if total > 300 * 1024**2:
         largest = sorted(files, key=lambda path: path.stat().st_size, reverse=True)[:10]
         for path in largest:
             print(path.relative_to(pkg), path.stat().st_size)
@@ -112,7 +134,7 @@ def package_zip(pkg: Path, stage: Path) -> None:
         for path in files:
             bundle.write(path, path.relative_to(pkg.parent))
     if archive.stat().st_size > LIMIT:
-        raise RuntimeError("压缩包超过 300 MiB")
+        raise RuntimeError("压缩包超过 60 MiB")
     print(
         f"解压后 {total / 2**20:.1f} MiB，压缩后 {archive.stat().st_size / 2**20:.1f} MiB"
     )
@@ -153,7 +175,55 @@ def check_package(stage: Path, work: Path) -> Path:
     return pkg
 
 
-def smoke_test(executable: Path, *, mac_home: Path | None = None, menu: bool = False) -> None:
+def export_components(work, output):
+    for path in (work / "components").glob("*.zip"):
+        with path.open("rb") as source, (output / path.name).open("xb") as target:
+            shutil.copyfileobj(source, target)
+
+
+def verify_components(fetch):
+    api = "/api/v1/components"
+
+    def read(name):
+        return next(i for i in json.loads(fetch(api))["items"] if i["name"] == name)
+
+    for name in ("onnx", "browser"):
+
+        def call(action):
+            return json.loads(fetch(api + "/" + name, {"action": action}, timeout=150))
+
+        if read(name)["state"] != "missing":
+            raise RuntimeError("桌面包应默认不安装可选组件")
+        call("install")
+        deadline = time.monotonic() + 90
+        while read(name)["progress"] is not None and time.monotonic() < deadline:
+            time.sleep(0.2)
+        item = read(name)
+        if item["state"] != "ready":
+            raise RuntimeError(f"安装失败 {item}")
+        print(call("test")["message"], flush=True)
+        if name == "onnx":
+            first = json.loads(
+                fetch("/api/v1/decisions?query=Python&page_size=1", timeout=150)
+            )["items"][0]
+            if first["semantic_backend"] != "onnx":
+                raise RuntimeError("选岗没有使用 ONNX")
+        call("disable")
+        if read(name)["state"] != "disabled":
+            raise RuntimeError("无法停用")
+        call("enable")
+        call("remove")
+        if read(name)["state"] != "missing":
+            raise RuntimeError("卸载不完整")
+
+
+def smoke_test(
+    executable: Path,
+    *,
+    components: Path | None = None,
+    mac_home: Path | None = None,
+    menu: bool = False,
+) -> None:
     """只在新解压的目录内运行。使用全新数据库，不读取开发环境的配置。"""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -177,6 +247,8 @@ def smoke_test(executable: Path, *, mac_home: Path | None = None, menu: bool = F
         )
     }
     env.update(ENCODING, RMA_DEMO_MODE="auto", RMA_NOTIFICATION_ENABLED="false")
+    if components:
+        env["RMA_COMPONENT_OFFLINE_DIR"] = str(components)
     args = [str(executable), f"--port={port}"]
     if mac_home is not None:
         mac_home.mkdir(parents=True, exist_ok=True)
@@ -228,6 +300,8 @@ def smoke_test(executable: Path, *, mac_home: Path | None = None, menu: bool = F
         ][0]
         if result["status"] != "fallback" or not result.get("run_id"):
             raise RuntimeError("LangGraph 未完成本地降级流程")
+        if components:
+            verify_components(fetch)
         print(
             f"打包程序验证通过，演示决策列表共 {board['total']} 组，AI 关闭分支已执行"
         )
@@ -241,7 +315,10 @@ def smoke_test(executable: Path, *, mac_home: Path | None = None, menu: bool = F
                 process.wait(timeout=10)
                 raise RuntimeError("应用未正常退出") from None
     if mac_home is not None:
-        db = mac_home / "Library/Application Support/Resume Mass Apply/data/resume_mass_apply.db"
+        db = (
+            mac_home
+            / "Library/Application Support/Resume Mass Apply/data/resume_mass_apply.db"
+        )
         if not db.is_file() or process.returncode != 0:
             raise RuntimeError("macOS 用户数据库或退出状态异常")
         with socket.socket() as probe:
@@ -275,8 +352,9 @@ def main() -> None:
         stage = work / "artifacts"
         package_zip(pkg, stage)
         unpacked = check_package(stage, work / "解压 验证")
-        smoke_test(unpacked / f"{SERVER}.exe")
+        smoke_test(unpacked / f"{SERVER}.exe", components=work / "components")
         output.mkdir(parents=True, exist_ok=True)
+        export_components(work, output)
         for name in (ARCHIVE, CHECKSUMS, NOTES):
             with (
                 (stage / name).open("rb") as source,

@@ -2,11 +2,11 @@
 
 ## 构建与发布
 
-CI 在 macOS 15 Apple Silicon、macOS 15 Intel 和 Windows x64 分别安装 Python 3.12，运行 pytest 并验证实际安装包。拉取请求、主分支推送和手动构建只上传工作流产物。只有推送版本标签（例如 `v1.1.0`）才触发公开发行。标签必须匹配 pyproject.toml 的版本，且存在对应的 `docs/releases/v1.1.0.md`。三项构建均成功并复核校验值后，工作流才创建 Release。
+CI 在 macOS 26 Apple Silicon、macOS 15 Intel 和 Windows x64 分别安装 Python 3.12，运行 pytest 并验证实际安装包。拉取请求、主分支推送和手动构建只上传工作流产物。只有推送版本标签（例如 `v1.1.0`）才触发公开发行。标签必须匹配 pyproject.toml 的版本，且存在对应的 `docs/releases/v1.1.0.md`。三项构建均成功并复核校验值后，工作流才创建 Release。
 
 ## macOS 构建
 
-准备匹配芯片架构的 macOS 15 或以上系统、Xcode 命令行工具和 Python 3.12。使用全新虚拟环境。
+准备匹配芯片架构的 macOS 15 或以上系统、Xcode 命令行工具和 Python 3.12。使用全新虚拟环境。Intel 构建在安装前执行 `export PIP_ONLY_BINARY=:all:`，选择提供对应架构预编译包的兼容版本。
 
 ```sh
 python -m pip install -e '.[dev]' 'pyinstaller>=6.12,<7'

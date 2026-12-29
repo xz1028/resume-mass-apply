@@ -1,22 +1,21 @@
-# Windows x64 发布检查清单
+# macOS 与 Windows 发布检查清单
 
-## 1.0.0 构建和交付
+## 构建与发布
 
-目标为 `main` 的拉取请求、推送到 `main` 或 `master` 的提交，以及手动运行的 CI 都会在 Windows x64 上执行完整测试。通过后，CI 用 PyInstaller 6 打包，解压成品并运行本机冒烟测试。CI 只上传工作流产物，不创建公开 Release。
+CI 在 macOS 15 Apple Silicon、macOS 15 Intel 和 Windows x64 分别安装 Python 3.12，运行 pytest 并验证实际安装包。拉取请求、主分支推送和手动构建只上传工作流产物。只有推送版本标签（例如 `v1.1.0`）才触发公开发行。标签必须匹配 pyproject.toml 的版本，且存在对应的 `docs/releases/v1.1.0.md`。三项构建均成功并复核校验值后，工作流才创建 Release。
 
-1. 记录发布提交 SHA，确认项目版本、应用版本与工作流产物名一致。发布时使用对应提交的成功构建。
-2. 从该次 CI 下载 `resume-mass-apply-windows-x64-1.0.0`，解开外层归档，保留内层 `resume-mass-apply-green.zip` 原始字节。
-3. 在这三个文件所在目录运行以下 PowerShell 命令，独立复核下载内容。
+## macOS 构建
 
-```powershell
-$zip = 'resume-mass-apply-green.zip'
-$hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
-if ((Get-Content -Raw -Encoding ascii SHA256SUMS.txt).Trim() -cne "$hash  $zip") {
-    throw 'SHA256 mismatch'
-}
+准备匹配芯片架构的 macOS 15 或以上系统、Xcode 命令行工具和 Python 3.12。使用全新虚拟环境。
+
+```sh
+python -m pip install -e '.[dev]' 'pyinstaller>=6.12,<7'
+python scripts/build_macos.py --arch "$(uname -m)" --output-dir release/mac
+cd release/mac
+shasum -a 256 -c *.dmg.sha256
 ```
 
-4. 核对目标提交、版本和授权后，将绿色包、`SHA256SUMS.txt` 与 `RELEASE_NOTES.txt` 一并附到对应版本。保留工作流链接、提交 SHA、文件大小与实际校验结果。
+本机登录桌面时可加 `--with-menu` 验证 AppKit 菜单。CI 运行同一启动器的无菜单模式，测试时不打开默认浏览器。构建使用临时签名，不需要开发者证书。验证包括挂载只读 DMG、检查 Applications 快捷方式、复制到中文带空格的临时路径、卸载映像、核验启动器及后端架构和完整签名。应用在隔离用户目录中启动两次，检查本地端口、首页、演示岗位、AI 关闭分支、退出和密钥保留。另需人工核对下载后的系统安全提示、默认浏览器和菜单交互。
 
 ## Windows 本机构建
 
@@ -30,9 +29,9 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe scripts/build_release.py
 ```
 
-默认输出目录为 `release/`。若已存在产物，可追加 `--output-dir release/1.0.0-rebuild` 指向新的空目录。构建不会删除已有文件，也不跳过测试。
+默认输出目录为 `release/`。若已存在产物，可追加 `--output-dir release/1.1.0-rebuild` 指向新的空目录。构建不会删除已有文件，也不跳过测试。
 
-## 自动检查范围
+## Windows 自动检查范围
 
 - [ ] 全量 pytest 通过。PyInstaller 的独立运行目录和 ZIP 各不超过 300 MiB。
 - [ ] 重新计算 ZIP 的 SHA256，与清单逐字核对。CI 再用 PowerShell 独立计算。

@@ -11,6 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from app import __version__
 from app.api.v1 import (
     ai,
     blacklist,
@@ -122,7 +123,7 @@ def create_app(*, with_scheduler: bool = True) -> FastAPI:
         if with_scheduler:
             stop_scheduler()
 
-    app = FastAPI(title="就业海投简历系统", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="就业海投简历系统", version=__version__, lifespan=lifespan)
 
     @app.exception_handler(AppError)
     async def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:
